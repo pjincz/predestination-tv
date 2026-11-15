@@ -143,4 +143,6 @@
     <string name='github_download'>下载更新</string>
     <string name='github_download_failed'>下载失败</string>
     <string name='github_skip_version'>跳过此版本</string>
+    <string name='ended_countdown'>播放结束，%1$d 秒后返回等待界面\n按OK键重播</string>
+    <string name='playback_finished'>播放结束</string>
 </resources>

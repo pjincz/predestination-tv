@@ -120,6 +120,8 @@ internal class TvActivity : Activity(), Renderer {
     private var displayedLanguage = ""
     private val localizedDialogs = mutableListOf<AlertDialog>()
     private var playlistError: Int? = null
+    private var endedUntil = 0L
+    private lateinit var endedCountdown: TextView
 
     private val refresh = object : Runnable {
         override fun run() {
@@ -186,6 +188,7 @@ internal class TvActivity : Activity(), Renderer {
         bufferingText = TextView(this).apply {
             gravity = Gravity.CENTER
             textSize = 22f
+            setLineSpacing(textSize * 0.7f, 1f)
         }
         bufferingProgress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal)
         sleepCountdown = TextView(this).apply {
@@ -196,14 +199,24 @@ internal class TvActivity : Activity(), Renderer {
         }
         bufferingPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(24, 16, 24, 16)
+            setPadding(24, 24, 24, 24)
             setBackgroundColor(0xcc202020.toInt())
             visibility = View.GONE
             addView(bufferingText)
             addView(bufferingProgress, LinearLayout.LayoutParams(-1, -2))
         }
+        endedCountdown = TextView(this).apply {
+            setBackgroundColor(0xcc202020.toInt())
+            setTextColor(android.graphics.Color.WHITE)
+            gravity = Gravity.CENTER
+            textSize = 20f
+            setLineSpacing(textSize * 0.7f, 1f)
+            setPadding(24, 24, 24, 24)
+            visibility = View.GONE
+        }
         setContentView(TvRemoteFrame(this) { event ->
-            !wallPage.active && ::player.isInitialized && !isWaiting() && osd.handleKey(event)
+            !wallPage.active && ::player.isInitialized && !isWaiting() &&
+                (handleEndedKey(event) || osd.handleKey(event))
         }.apply {
             setOnClickListener {
                 if (::player.isInitialized && !isWaiting()) {
@@ -218,6 +231,7 @@ internal class TvActivity : Activity(), Renderer {
             addView(musicInfo, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
             addView(osd, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
             addView(sleepCountdown, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+            addView(endedCountdown, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
         })
         osd.visibilityChanged = ::updateMusicInfoVisibility
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -346,6 +360,10 @@ internal class TvActivity : Activity(), Renderer {
                 }
 
                 override fun onPlaybackStateChanged(playbackState: Int) {
+                    endedUntil = if (playbackState == Player.STATE_ENDED && nextUri.isEmpty() &&
+                        player.currentTracks.isTypeSelected(C.TRACK_TYPE_VIDEO)) {
+                        android.os.SystemClock.elapsedRealtime() + 10_000L
+                    } else 0L
                     if (playbackState == Player.STATE_ENDED && nextUri.isNotEmpty()) {
                         // Defer player mutation until this event batch has finished.
                         val finishedItem = player.currentMediaItem
@@ -668,8 +686,21 @@ internal class TvActivity : Activity(), Renderer {
     @android.annotation.SuppressLint("GestureBackNavigation") // API 33+ callback registered in onCreate.
     override fun onBackPressed() = handleBack()
 
+    private fun handleEndedKey(event: KeyEvent): Boolean {
+        if (!holdingLastFrame() || event.keyCode !in listOf(
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER)) return false
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) togglePlayback()
+        return true
+    }
+
     private fun handleBack() {
         if (sleeping) { restoreScreen(); return }
+        if (holdingLastFrame()) {
+            lastBackAt = null
+            exitHint?.cancel()
+            stopPlayback()
+            return
+        }
         if (wallPage.active) {
             val insets = androidx.core.view.ViewCompat.getRootWindowInsets(window.decorView)
             if (insets?.isVisible(WindowInsetsCompat.Type.ime()) == true) {
@@ -881,6 +912,7 @@ internal class TvActivity : Activity(), Renderer {
     }
 
     private fun stopPlayback() {
+        endedUntil = 0L
         leaveWallPage()
         playlistDialog?.dismiss()
         playlistLoaded = false
@@ -1062,7 +1094,10 @@ internal class TvActivity : Activity(), Renderer {
         lyricRefresh.run()
     }
 
-    private fun isWaiting() = state() in listOf("STOPPED", "NO_MEDIA_PRESENT")
+    private fun holdingLastFrame() = player.playbackState == Player.STATE_ENDED &&
+        android.os.SystemClock.elapsedRealtime() < endedUntil
+
+    private fun isWaiting() = !holdingLastFrame() && state() in listOf("STOPPED", "NO_MEDIA_PRESENT")
 
     private fun updateStatus() {
         if (sleeping) return
@@ -1070,6 +1105,13 @@ internal class TvActivity : Activity(), Renderer {
         confirmUpdate()
         updateBufferingProgress()
         val waiting = isWaiting()
+        val holding = holdingLastFrame()
+        endedCountdown.visibility = if (holding) View.VISIBLE else View.GONE
+        if (holding) {
+            val seconds = ((endedUntil - android.os.SystemClock.elapsedRealtime() + 999) / 1000)
+                .coerceAtLeast(1).toInt()
+            endedCountdown.text = tr(R.string.ended_countdown, seconds)
+        }
         if (!waiting && wallPage.active) leaveWallPage()
         val tracks = player.currentTracks
         val audioOnly = tracks.isTypeSelected(C.TRACK_TYPE_AUDIO) &&
@@ -1097,6 +1139,7 @@ internal class TvActivity : Activity(), Renderer {
         osd.source.text = TvOsd.displaySource(currentTrackUri())
         osd.source.visibility = if (uri.isEmpty()) View.GONE else View.VISIBLE
         osd.playbackState.text = when {
+            holding -> tr(R.string.playback_finished)
             waiting -> tr(R.string.waiting_playback)
             imageState == "TRANSITIONING" -> tr(R.string.loading_image)
             imageState == "PAUSED_PLAYBACK" -> tr(R.string.paused)
@@ -1265,7 +1308,12 @@ internal class TvActivity : Activity(), Renderer {
                     updateStatus()
                     return emptyMap()
                 }
-                if (player.playbackState == Player.STATE_IDLE || player.playbackState == Player.STATE_ENDED) {
+                if (player.playbackState == Player.STATE_ENDED && player.mediaItemCount > 0) {
+                    endedUntil = 0L
+                    player.seekToDefaultPosition(player.currentMediaItemIndex)
+                    player.play()
+                    updateStatus()
+                } else if (player.playbackState == Player.STATE_IDLE) {
                     startPlayback()
                 } else player.play()
                 emptyMap()
