@@ -148,4 +148,5 @@
     <string name='github_skip_version'>Skip this version</string>
     <string name='ended_countdown'>Playback finished · Returning to idle in %1$d s\nPress OK to replay</string>
     <string name='playback_finished'>Playback finished</string>
+    <string name='playback_speed'>Playback speed</string>
 </resources>

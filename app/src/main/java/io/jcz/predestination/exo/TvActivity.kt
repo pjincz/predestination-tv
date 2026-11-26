@@ -177,6 +177,7 @@ internal class TvActivity : Activity(), Renderer {
             addButton(R.string.stop) { stopPlayback() }
             addButton(R.string.subtitles) { showTracks(C.TRACK_TYPE_TEXT) }
             addButton(R.string.audio_tracks) { showTracks(C.TRACK_TYPE_AUDIO) }
+            addButton(R.string.playback_speed) { showPlaybackSpeed() }
             addButton(R.string.audio_gain) { showGainDialog() }
         }
         status = TextView(this).apply {
@@ -834,6 +835,21 @@ internal class TvActivity : Activity(), Renderer {
     private fun setAudioGain(db: Int) {
         audioGain.setGain(db)
         AppLog.record("TvExoAudio", "Audio gain=${db}dB")
+    }
+
+    private fun showPlaybackSpeed() {
+        // Integer steps keep the labels and the selected speed in sync.
+        val steps = 10..40
+        val labels = steps.map { java.lang.String.format(java.util.Locale.ROOT, "%.2f×", it / 20.0) }
+        val current = Math.round(player.playbackParameters.speed * 20).coerceIn(steps)
+        AlertDialog.Builder(this)
+            .setTitle(tr(R.string.playback_speed))
+            .setSingleChoiceItems(labels.toTypedArray(), current - steps.first) { dialog, index ->
+                player.setPlaybackSpeed((steps.first + index) / 20f)
+                dialog.dismiss()
+            }
+            .setNegativeButton(tr(R.string.cancel), null)
+            .show().also(::trackDialogBack)
     }
 
     private fun showGainDialog() {
