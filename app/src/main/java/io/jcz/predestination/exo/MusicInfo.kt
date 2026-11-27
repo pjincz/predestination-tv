@@ -9,12 +9,6 @@ import android.widget.ProgressBar
 import android.widget.TextView
 
 internal class MusicInfo(context: Context) : LinearLayout(context) {
-    private val title = TextView(context).apply {
-        textSize = 22f
-        setTextColor(Color.WHITE)
-        maxLines = 1
-        ellipsize = android.text.TextUtils.TruncateAt.END
-    }
     private val state = TextView(context).apply { textSize = 15f; setTextColor(context.getColor(R.color.player_text_secondary)) }
     private val time = TextView(context).apply { textSize = 15f; setTextColor(context.getColor(R.color.player_text_secondary)) }
     private val progress = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
@@ -24,14 +18,13 @@ internal class MusicInfo(context: Context) : LinearLayout(context) {
 
     init {
         orientation = VERTICAL
-        setPadding(dp(24), dp(16), dp(24), dp(24))
-        for (label in listOf(title, state, time)) {
+        setPadding(0, 0, 0, dp(16))
+        for (label in listOf(state, time)) {
             label.setShadowLayer(dp(3).toFloat(), 0f, dp(1).toFloat(), Color.BLACK)
         }
-        addView(title)
         addView(LinearLayout(context).apply {
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(10), 0, dp(8))
+            setPadding(0, dp(2), 0, dp(6))
             addView(state, LayoutParams(0, -2, 1f))
             addView(time, LayoutParams(-2, -2))
         })
@@ -41,8 +34,7 @@ internal class MusicInfo(context: Context) : LinearLayout(context) {
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
-    fun update(name: CharSequence, status: CharSequence, position: Double, duration: Double) {
-        title.text = name
+    fun update(status: CharSequence, position: Double, duration: Double) {
         state.text = status
         time.text = "${Protocol.time(position)} / ${Protocol.time(duration)}"
         progress.progress = if (duration > 0 && position.isFinite())

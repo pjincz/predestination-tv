@@ -8,7 +8,17 @@ import android.widget.FrameLayout
 import android.widget.TextView
 
 /** Keeps artwork stationary when the OSD opens; reserves space for music information below. */
-internal class MusicStage(context: Context, background: View, artwork: View) : FrameLayout(context) {
+internal class MusicStage(context: Context, private val backgroundView: View, private val artwork: View) : FrameLayout(context) {
+    val footer = MusicInfo(context)
+    val title = TextView(context).apply {
+        textSize = 22f
+        gravity = Gravity.LEFT or Gravity.CENTER_VERTICAL
+        includeFontPadding = false
+        maxLines = 2
+        ellipsize = android.text.TextUtils.TruncateAt.END
+        setTextColor(Color.WHITE)
+        visibility = GONE
+    }
     private val rows = mutableListOf<TextView>()
     private val lineGap = dp(18)
     private fun textHeight(row: TextView): Int =
@@ -46,6 +56,7 @@ internal class MusicStage(context: Context, background: View, artwork: View) : F
         set(value) {
             if (field == value) return
             field = value
+            title.visibility = if (value) VISIBLE else GONE
             setBackgroundResource(if (value) R.drawable.music_gradient else 0)
             resetScroll()
             showLyricStatus(lyricStatus.text.toString().takeIf { it.isNotEmpty() })
@@ -53,10 +64,12 @@ internal class MusicStage(context: Context, background: View, artwork: View) : F
         }
 
     init {
-        addView(background, LayoutParams(-1, -1))
+        addView(backgroundView, LayoutParams(-1, -1))
         addView(artwork, LayoutParams(-1, -1))
         addView(lyricColumn, LayoutParams(-1, -1))
         addView(lyricStatus, LayoutParams(-1, -1))
+        addView(title)
+        addView(footer)
     }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
@@ -180,29 +193,66 @@ internal class MusicStage(context: Context, background: View, artwork: View) : F
     private var columnWidth = 0
     private var columnHeight = 0
 
+    private var safeLeft = 0
+    private var safeRight = 0
+    private var leftColumn = 0
+    private val defaultMargin get() = dp(24)
+    private fun contentMargin(cutout: Int) = maxOf(defaultMargin, cutout + dp(8))
+
+    init {
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets ->
+            val cutout = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.displayCutout())
+            if (cutout.left != safeLeft || cutout.right != safeRight) {
+                safeLeft = cutout.left
+                safeRight = cutout.right
+                requestLayout()
+            }
+            insets
+        }
+    }
+
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val width = MeasureSpec.getSize(widthMeasureSpec)
         val height = MeasureSpec.getSize(heightMeasureSpec)
         setMeasuredDimension(width, height)
-        val areaHeight = if (split) (height - dp(112)).coerceAtLeast(height / 2) else height
-        val padding = if (split) dp(20) else 0
-        val areaWidth = if (split) width / 2 else width
-        columnWidth = (areaWidth - padding * 2).coerceAtLeast(1)
-        columnHeight = (areaHeight - padding * 2).coerceAtLeast(1)
+        fun exact(value: Int) = MeasureSpec.makeMeasureSpec(value.coerceAtLeast(0), MeasureSpec.EXACTLY)
+        val unspecified = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+        val contentWidth = (width - contentMargin(safeLeft) - contentMargin(safeRight)).coerceAtLeast(1)
+        footer.measure(exact(width - 2 * defaultMargin), unspecified)
+        val bodyHeight = (height - footer.measuredHeight).coerceAtLeast(1)
+        val top = dp(8)
+        val gap = dp(6)
+        leftColumn = minOf(bodyHeight - top - gap - title.lineHeight,
+            (contentWidth - dp(16)) / 2).coerceAtLeast(1)
+        title.measure(exact(leftColumn + contentMargin(safeLeft) - defaultMargin), unspecified)
+        val side = minOf(leftColumn, bodyHeight - top - gap - title.measuredHeight).coerceAtLeast(1)
+        val artWidth = if (split) side else width
+        val artHeight = if (split) side else height
+        backgroundView.measure(exact(artWidth), exact(artHeight))
+        artwork.measure(exact(artWidth), exact(artHeight))
+        columnWidth = if (split) (contentWidth - leftColumn - dp(16)).coerceAtLeast(1) else width
+        columnHeight = if (split) (bodyHeight - 2 * top).coerceAtLeast(1) else height
         sizeRows(columnHeight)
-        for (index in 0 until childCount) {
-            getChildAt(index).measure(
-                MeasureSpec.makeMeasureSpec((areaWidth - padding * 2).coerceAtLeast(1), MeasureSpec.EXACTLY),
-                MeasureSpec.makeMeasureSpec((areaHeight - padding * 2).coerceAtLeast(1), MeasureSpec.EXACTLY))
-        }
+        lyricColumn.measure(exact(columnWidth), exact(columnHeight))
+        lyricStatus.measure(exact(columnWidth), exact(columnHeight))
     }
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
-        val padding = if (split) dp(20) else 0
-        for (index in 0 until childCount) {
-            val child = getChildAt(index)
-            val x = padding + if (index >= 2 && split) width / 2 else 0
-            child.layout(x, padding, x + child.measuredWidth, padding + child.measuredHeight)
+        fun place(view: View, x: Int, y: Int) {
+            view.layout(x, y, x + view.measuredWidth, y + view.measuredHeight)
         }
+        val start = contentMargin(safeLeft)
+        val footerTop = height - footer.measuredHeight
+        val titleTop = footerTop - title.measuredHeight
+        val coverTop = if (split) dp(8) + ((titleTop - dp(14) - artwork.measuredHeight) / 2).coerceAtLeast(0) else 0
+        val coverLeft = if (split) start + (leftColumn - artwork.measuredWidth) / 2 else 0
+        place(backgroundView, coverLeft, coverTop)
+        place(artwork, coverLeft, coverTop)
+        place(title, defaultMargin, titleTop)
+        val textLeft = if (split) start + leftColumn + dp(16) else 0
+        val textTop = if (split) dp(8) else 0
+        place(lyricColumn, textLeft, textTop)
+        place(lyricStatus, textLeft, textTop)
+        place(footer, defaultMargin, footerTop)
     }
 }

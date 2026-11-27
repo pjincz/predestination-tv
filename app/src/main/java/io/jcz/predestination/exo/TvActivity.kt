@@ -211,8 +211,8 @@ internal class TvActivity : Activity(), Renderer {
             artworkView.setImageBitmap(bitmap)
             if (bitmap == null) artworkView.visibility = View.GONE
         }
-        musicInfo = MusicInfo(this)
         musicStage = MusicStage(this, musicBackground, artworkView)
+        musicInfo = musicStage.footer
         castImage = CastArtwork { bitmap -> artworkView.setImageBitmap(bitmap) }
         osd = TvOsd(this).apply {
             toggle = { togglePlayback() }
@@ -283,7 +283,6 @@ internal class TvActivity : Activity(), Renderer {
             addView(status, FrameLayout.LayoutParams(-1, -1))
             addView(wallPage, FrameLayout.LayoutParams(-1, -1))
             addView(bufferingPanel, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
-            addView(musicInfo, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
             addView(osd, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
             addView(sleepCountdown, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
             addView(endedCountdown, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
@@ -1373,7 +1372,8 @@ internal class TvActivity : Activity(), Renderer {
             osd.playbackState.append(" ${player.currentMediaItemIndex + 1}/${player.mediaItemCount}")
         }
         osd.updateProgress(position(), duration(), player.isCurrentMediaItemSeekable)
-        musicInfo.update(osd.title.text, osd.playbackState.text, position(), duration())
+        if (musicStage.title.text != osd.title.text) musicStage.title.text = osd.title.text
+        musicInfo.update(osd.playbackState.text, position(), duration())
         updateLyrics()
         if (!waiting) return
         val error = (imageError ?: playlistError)?.let { tr(it) } ?: player.playerError?.errorCodeName
