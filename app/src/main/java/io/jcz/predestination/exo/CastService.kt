@@ -1,6 +1,10 @@
 package io.jcz.predestination.exo
 
 import android.app.*
+import android.media.MediaMetadata
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
+import androidx.media3.common.Player
 import android.content.*
 import android.net.ConnectivityManager
 import android.net.Network
@@ -45,10 +49,15 @@ internal class CastService : Service(), Renderer {
             .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build(), callback)
         registered = true
         visiblePlayer?.let { router.attach(it) }
+        (visiblePlayer as? TvActivity)?.syncMediaSession()
         retry.run()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            "play" -> mediaPlayer?.play()
+            "pause" -> mediaPlayer?.pause()
+        }
         if (visiblePlayer == null) stopSelf()
         return START_NOT_STICKY
     }
@@ -68,6 +77,67 @@ internal class CastService : Service(), Renderer {
         return Notification.Builder(this, "cast-listener").setSmallIcon(R.drawable.tv_icon)
             .setContentTitle(this.tr(R.string.notification_title)).setContentText(this.tr(R.string.notification_text))
             .setContentIntent(pending).setOngoing(true).build()
+    }
+
+    private var session: MediaSession? = null
+    private var mediaPlayer: Player? = null
+    private var publishMedia: (() -> Unit)? = null
+
+    private fun clearMedia() {
+        publishMedia = null
+        mediaPlayer = null
+        session?.release()
+        session = null
+    }
+
+    private fun showMedia(player: Player, stopPlayback: () -> Unit, title: () -> String) {
+        clearMedia()
+        val open = PendingIntent.getActivity(this, 1, Intent(this, TvActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val media = MediaSession(this, "Playback")
+        session = media
+        mediaPlayer = player
+        media.setSessionActivity(open)
+        media.setCallback(object : MediaSession.Callback() {
+            override fun onPlay() = player.play()
+            override fun onPause() = player.pause()
+
+            override fun onStop() {
+                if (session !== media) return
+                AppLog.record("TvExoMediaSession", "onStop received, position=" + player.currentPosition + "ms")
+                stopPlayback()
+            }
+
+            override fun onSeekTo(pos: Long) = player.seekTo(pos)
+        })
+        fun publish() {
+            val name = title()
+            media.setMetadata(MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE, name)
+                .putLong(MediaMetadata.METADATA_KEY_DURATION, player.duration.coerceAtLeast(0)).build())
+            val state = when {
+                player.isPlaying -> PlaybackState.STATE_PLAYING
+                player.playWhenReady && player.playbackState == Player.STATE_BUFFERING -> PlaybackState.STATE_BUFFERING
+                else -> PlaybackState.STATE_PAUSED
+            }
+            media.setPlaybackState(PlaybackState.Builder()
+                .setActions(PlaybackState.ACTION_STOP or PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or
+                    PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_SEEK_TO)
+                .setState(state, player.currentPosition, if (player.isPlaying) player.playbackParameters.speed else 0f).build())
+            val playing = player.playWhenReady
+            val key = if (playing) android.view.KeyEvent.KEYCODE_MEDIA_PAUSE else android.view.KeyEvent.KEYCODE_MEDIA_PLAY
+            val command = PendingIntent.getService(this, key, Intent(this, CastService::class.java)
+                .setAction(if (playing) "pause" else "play"), PendingIntent.FLAG_IMMUTABLE)
+            startForeground(2101, Notification.Builder(this, "cast-listener").setSmallIcon(R.drawable.tv_icon)
+                .setContentTitle(name).setContentIntent(open)
+                .addAction(if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
+                    if (playing) tr(R.string.paused) else tr(R.string.background_playback), command)
+                .setStyle(Notification.MediaStyle().setMediaSession(media.sessionToken).setShowActionsInCompactView(0))
+                .build())
+        }
+        media.isActive = true
+        publishMedia = ::publish
+        publish()
     }
 
     private fun connect() {
@@ -144,6 +214,7 @@ internal class CastService : Service(), Renderer {
     override fun event(service: String) = onMain { router.event(service) }
 
     override fun onDestroy() {
+        clearMedia()
         instance = null
         main.removeCallbacksAndMessages(null)
         if (registered) connectivity.unregisterNetworkCallback(callback)
@@ -157,7 +228,17 @@ internal class CastService : Service(), Renderer {
         fun status(context: Context): String = instance?.statusText?.invoke(context)
             ?: context.tr(R.string.receiver_not_started)
 
-        fun refreshLanguage() { instance?.updateNotification() }
+        fun syncMedia(player: Player?, stopPlayback: () -> Unit, title: () -> String) {
+            val service = instance ?: return
+            if (player === service.mediaPlayer) {
+                service.publishMedia?.invoke()
+            } else if (player != null) service.showMedia(player, stopPlayback, title) else {
+                service.clearMedia()
+                service.updateNotification()
+            }
+        }
+
+        fun refreshLanguage() { instance?.run { publishMedia?.invoke() ?: updateNotification() } }
 
         fun adminPage() = instance?.admin
 
@@ -169,6 +250,7 @@ internal class CastService : Service(), Renderer {
 
         fun detach(context: Context, player: Renderer) {
             if (visiblePlayer !== player && visiblePlayer != null) return
+            instance?.clearMedia()
             instance?.router?.detach(player)
             if (visiblePlayer === player) visiblePlayer = null
             instance?.disconnect()

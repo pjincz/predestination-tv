@@ -9,6 +9,8 @@ import android.os.Handler
 import android.os.Looper
 
 import android.view.Gravity
+import android.view.MotionEvent
+import android.view.ViewConfiguration
 import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
@@ -107,6 +109,7 @@ internal class TvActivity : Activity(), Renderer {
     private var lastBackAt: Long? = null
     private var exitHint: Toast? = null
     private var playerActive = false
+    private var backgroundPlayback = false
     private var sleeping = false
     private var resumed = false
     private var screenOffSupported = false
@@ -177,6 +180,7 @@ internal class TvActivity : Activity(), Renderer {
             addButton(R.string.stop) { stopPlayback() }
             addButton(R.string.subtitles) { showTracks(C.TRACK_TYPE_TEXT) }
             addButton(R.string.audio_tracks) { showTracks(C.TRACK_TYPE_AUDIO) }
+            addButton(R.string.background_playback) { playInBackground() }
             addButton(R.string.playback_speed) { showPlaybackSpeed() }
             addButton(R.string.audio_gain) { showGainDialog() }
         }
@@ -224,6 +228,7 @@ internal class TvActivity : Activity(), Renderer {
                     if (osd.visibility == View.VISIBLE) osd.hide() else osd.show()
                 }
             }
+            enableSwipeSeeking(this)
             addView(video, FrameLayout.LayoutParams(-1, -1))
             addView(musicStage, FrameLayout.LayoutParams(-1, -1))
             addView(status, FrameLayout.LayoutParams(-1, -1))
@@ -271,9 +276,11 @@ internal class TvActivity : Activity(), Renderer {
     override fun onStart() {
         super.onStart()
         if (playerActive) {
+            backgroundPlayback = false
+            video.player = player
             consumeExternalMedia()
             main.removeCallbacks(lyricRefresh)
-        main.removeCallbacks(refresh)
+            main.removeCallbacks(refresh)
             refresh.run()
             return
         }
@@ -394,6 +401,7 @@ internal class TvActivity : Activity(), Renderer {
                 }
 
                 override fun onEvents(player: Player, events: Player.Events) {
+                    if (playerActive) syncMediaSession()
                     if (events.contains(Player.EVENT_POSITION_DISCONTINUITY) ||
                         events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) musicStage.skipAnimation()
                     updateStatus()
@@ -435,12 +443,42 @@ internal class TvActivity : Activity(), Renderer {
         }
     }
 
+    internal fun syncMediaSession() {
+        val activePlayer = player.takeIf { playerActive &&
+            (it.playbackState == Player.STATE_BUFFERING || it.playbackState == Player.STATE_READY) }
+        CastService.syncMedia(activePlayer, ::stopPlayback) {
+            TvOsd.displayTitle(player.mediaMetadata.title?.toString(), currentTrackUri(),
+                if (player.mediaItemCount <= 1) castTitle else null, tr(R.string.cast_media)).toString()
+        }
+    }
+
+    private fun playInBackground() {
+        backgroundPlayback = true
+        osd.hide()
+        if (!moveTaskToBack(true)) {
+            backgroundPlayback = false
+        }
+    }
+
     override fun onStop() {
         leaveWallPage()
         playlistDialog?.dismiss()
         exitHint?.cancel()
         lastBackAt = null
         musicBackground.setPlaying(false)
+        val pauseOnLeave = !backgroundPlayback && !sleeping && playerActive &&
+            (uri.isNotEmpty() || loadingPlaylist || player.mediaItemCount > 0)
+        if ((backgroundPlayback || pauseOnLeave) && !isFinishing) {
+            if (pauseOnLeave) {
+                player.pause()
+                AppLog.record("TvExoPlayback", "Activity hidden: paused at " + player.currentPosition + "ms")
+            }
+            main.removeCallbacks(refresh)
+            main.removeCallbacks(lyricRefresh)
+            video.player = null
+            super.onStop()
+            return
+        }
         if (sleeping && !isFinishing) {
             AppLog.record("TvExoScreen", "Screen off: keeping playback and cast receiver active")
             super.onStop()
@@ -801,6 +839,47 @@ internal class TvActivity : Activity(), Renderer {
         else action(AV, SoapAction("Play", mapOf("Speed" to "1")))
     }
 
+    private fun enableSwipeSeeking(surface: View) {
+        val slop = ViewConfiguration.get(this).scaledTouchSlop
+        var startX = 0f
+        var startY = 0f
+        var startSeconds = 0.0
+        var track: MediaItem? = null
+        var horizontal = false
+        var aborted = false
+        surface.setOnTouchListener { view, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    startX = event.x
+                    startY = event.y
+                    horizontal = false
+                    aborted = false
+                    track = if (playerActive && !wallPage.active && !isWaiting() &&
+                        player.isCurrentMediaItemSeekable) player.currentMediaItem else null
+                    startSeconds = if (track != null) position() else 0.0
+                }
+                MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> aborted = true
+                MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP -> {
+                    val dx = event.x - startX
+                    val dy = event.y - startY
+                    if (!horizontal && !aborted) {
+                        if (kotlin.math.abs(dx) > slop && kotlin.math.abs(dx) > kotlin.math.abs(dy)) {
+                            horizontal = true
+                        } else if (kotlin.math.abs(dy) > slop) aborted = true
+                    }
+                    if (event.actionMasked == MotionEvent.ACTION_UP && !aborted) {
+                        if (!horizontal) view.performClick()
+                        else if (track != null && playerActive && track === player.currentMediaItem &&
+                            view.width > 0 && player.isCurrentMediaItemSeekable) {
+                            seekFromOsd(startSeconds + dx / view.width * minOf(duration(), 120.0))
+                        }
+                    }
+                }
+            }
+            true
+        }
+    }
+
     private fun seekFromOsd(seconds: Double) {
         if (player.isCurrentMediaItemSeekable) {
             player.seekTo((seconds.coerceIn(0.0, duration()) * 1000).toLong())
@@ -1116,6 +1195,7 @@ internal class TvActivity : Activity(), Renderer {
     private fun isWaiting() = !holdingLastFrame() && state() in listOf("STOPPED", "NO_MEDIA_PRESENT")
 
     private fun updateStatus() {
+        if (backgroundPlayback) return
         if (sleeping) return
         updateAdminApproval()
         confirmUpdate()
