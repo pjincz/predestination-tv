@@ -131,7 +131,7 @@ internal class CastService : Service(), Renderer {
             startForeground(2101, Notification.Builder(this, "cast-listener").setSmallIcon(R.drawable.tv_icon)
                 .setContentTitle(name).setContentIntent(open)
                 .addAction(if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
-                    if (playing) tr(R.string.paused) else tr(R.string.background_playback), command)
+                    if (playing) tr(R.string.action_pause) else tr(R.string.action_play), command)
                 .setStyle(Notification.MediaStyle().setMediaSession(media.sessionToken).setShowActionsInCompactView(0))
                 .build())
         }

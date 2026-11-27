@@ -149,7 +149,8 @@
     <string name='ended_countdown'>Playback finished · Returning to idle in %1$d s\nPress OK to replay</string>
     <string name='playback_finished'>Playback finished</string>
     <string name='playback_speed'>Playback speed</string>
-    <string name='background_playback'>Play in background</string>
+    <string name="action_play">Play</string>
+    <string name="action_pause">Pause</string>
     <string name="osd_more">More</string>
     <string name="osd_last">Play last media</string>
     <string name="osd_open">Open file</string>

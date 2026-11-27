@@ -155,7 +155,8 @@ internal class TvActivity : Activity(), Renderer {
     private var lastBackAt: Long? = null
     private var exitHint: Toast? = null
     private var playerActive = false
-    private var backgroundPlayback = false
+    private var playerHidden = false
+    private var checkHiddenTracks = false
     private var sleeping = false
     private var resumed = false
     private var screenOffSupported = false
@@ -236,7 +237,6 @@ internal class TvActivity : Activity(), Renderer {
             extra(R.string.choose_track) { showPlaylist() }
             extra(R.string.subtitles) { showTracks(C.TRACK_TYPE_TEXT) }
             extra(R.string.audio_tracks) { showTracks(C.TRACK_TYPE_AUDIO) }
-            extra(R.string.background_playback) { playInBackground() }
             extra(R.string.playback_speed) { showPlaybackSpeed() }
             extra(R.string.audio_gain) { showGainDialog() }
         }
@@ -331,7 +331,8 @@ internal class TvActivity : Activity(), Renderer {
     override fun onStart() {
         super.onStart()
         if (playerActive) {
-            backgroundPlayback = false
+            playerHidden = false
+            checkHiddenTracks = false
             video.player = player
             consumeExternalMedia()
             main.removeCallbacks(lyricRefresh)
@@ -469,6 +470,10 @@ internal class TvActivity : Activity(), Renderer {
                 }
 
                 override fun onEvents(player: Player, events: Player.Events) {
+                    if (playerHidden) {
+                        if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) checkHiddenTracks = true
+                        pauseHiddenVideo()
+                    }
                     if (playerActive) syncMediaSession()
                     if (events.contains(Player.EVENT_POSITION_DISCONTINUITY) ||
                         events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) musicStage.skipAnimation()
@@ -520,11 +525,14 @@ internal class TvActivity : Activity(), Renderer {
         }
     }
 
-    private fun playInBackground() {
-        backgroundPlayback = true
-        osd.hide()
-        if (!moveTaskToBack(true)) {
-            backgroundPlayback = false
+    private fun pauseHiddenVideo() {
+        if (!checkHiddenTracks) return
+        val tracks = player.currentTracks
+        if (tracks.isTypeSelected(C.TRACK_TYPE_VIDEO)) {
+            checkHiddenTracks = false
+            player.pause()
+        } else if (tracks.isTypeSelected(C.TRACK_TYPE_AUDIO)) {
+            checkHiddenTracks = false
         }
     }
 
@@ -535,13 +543,11 @@ internal class TvActivity : Activity(), Renderer {
         exitHint?.cancel()
         lastBackAt = null
         musicBackground.setPlaying(false)
-        val pauseOnLeave = !backgroundPlayback && !sleeping && playerActive &&
-            (uri.isNotEmpty() || loadingPlaylist || player.mediaItemCount > 0)
-        if ((backgroundPlayback || pauseOnLeave) && !isFinishing) {
-            if (pauseOnLeave) {
-                player.pause()
-                AppLog.record("TvExoPlayback", "Activity hidden: paused at " + player.currentPosition + "ms")
-            }
+        if (!isFinishing && !sleeping && playerActive &&
+            (uri.isNotEmpty() || loadingPlaylist || player.mediaItemCount > 0)) {
+            playerHidden = true
+            checkHiddenTracks = true
+            pauseHiddenVideo()
             main.removeCallbacks(refresh)
             main.removeCallbacks(lyricRefresh)
             video.player = null
@@ -1298,7 +1304,7 @@ internal class TvActivity : Activity(), Renderer {
     private fun isWaiting() = !holdingLastFrame() && state() in listOf("STOPPED", "NO_MEDIA_PRESENT")
 
     private fun updateStatus() {
-        if (backgroundPlayback) return
+        if (playerHidden) return
         if (sleeping) return
         updateAdminApproval()
         confirmUpdate()
@@ -1363,7 +1369,6 @@ internal class TvActivity : Activity(), Renderer {
                     if (lyricsLayoutButton.text != label) lyricsLayoutButton.text = label
                 }
                 add(R.string.playback_speed)
-                add(R.string.background_playback)
                 if (tracks.containsType(C.TRACK_TYPE_AUDIO)) add(R.string.audio_gain)
                 if (tracks.containsType(C.TRACK_TYPE_TEXT)) add(R.string.subtitles)
                 if (tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }.sumOf { it.length } > 1)

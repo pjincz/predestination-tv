@@ -146,7 +146,8 @@
     <string name='ended_countdown'>播放结束，%1$d 秒后返回等待界面\n按OK键重播</string>
     <string name='playback_finished'>播放结束</string>
     <string name='playback_speed'>播放速度</string>
-    <string name='background_playback'>后台播放</string>
+    <string name="action_play">播放</string>
+    <string name="action_pause">暂停</string>
     <string name="osd_more">更多</string>
     <string name="osd_last">播放上次媒体</string>
     <string name="osd_open">打开文件</string>
