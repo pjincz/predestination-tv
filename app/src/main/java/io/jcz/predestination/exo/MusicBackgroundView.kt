@@ -30,13 +30,21 @@ internal class MusicBackgroundView(context: Context) : View(context) {
 
     init { setBackgroundResource(R.drawable.music_background) }
 
+    var audioBookMode = false
+        set(value) {
+            if (field == value) return
+            field = value
+            setBackgroundResource(if (value) R.drawable.audio_book_cover else R.drawable.music_background)
+            updateAnimation()
+        }
+
     fun setPlaying(value: Boolean) {
         playing = value
         updateAnimation()
     }
 
     private fun updateAnimation() {
-        val animate = playing && isAttachedToWindow && isShown && windowVisibility == VISIBLE
+        val animate = !audioBookMode && playing && isAttachedToWindow && isShown && windowVisibility == VISIBLE
         if (animate) {
             if (animator.isPaused) animator.resume()
             else if (!animator.isStarted) animator.start()
@@ -45,6 +53,7 @@ internal class MusicBackgroundView(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        if (audioBookMode) return
         val origin = 122f * density
         val travel = (minOf(width, height) / 2f - origin - 8f * density)
             .coerceIn(0f, 140f * density)

@@ -154,4 +154,6 @@
     <string name="osd_last">Play last media</string>
     <string name="osd_open">Open file</string>
     <string name="osd_no_picker">File picker unavailable</string>
+    <string name="audio_book_mode">Audio Book Mode</string>
+    <string name="music_player_mode">Music Player Mode</string>
 </resources>

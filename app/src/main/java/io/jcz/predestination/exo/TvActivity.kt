@@ -55,6 +55,7 @@ internal class TvActivity : Activity(), Renderer {
     private var imageError: Int? = null
     private var hasArtwork = false
     private lateinit var musicInfo: MusicInfo
+    private lateinit var lyricsLayoutButton: android.widget.Button
     private lateinit var musicStage: MusicStage
     private var musicMode = false
     private val onlineLyrics by lazy {
@@ -226,6 +227,12 @@ internal class TvActivity : Activity(), Renderer {
             addButton(R.string.osd_more) { toggleMore() }
             addButton(R.string.osd_last) { playLast() }
             addButton(R.string.osd_open) { openFile() }
+            lyricsLayoutButton = extra(R.string.audio_book_mode) {
+                musicStage.audioBookMode = !musicStage.audioBookMode
+                musicBackground.audioBookMode = musicStage.audioBookMode
+                hide()
+                updateStatus()
+            }
             extra(R.string.choose_track) { showPlaylist() }
             extra(R.string.subtitles) { showTracks(C.TRACK_TYPE_TEXT) }
             extra(R.string.audio_tracks) { showTracks(C.TRACK_TYPE_AUDIO) }
@@ -1350,6 +1357,11 @@ internal class TvActivity : Activity(), Renderer {
         }
         val secondary = buildSet {
             if (transport) {
+                if (audioOnly) {
+                    add(R.string.audio_book_mode)
+                    val label = tr(if (musicStage.audioBookMode) R.string.music_player_mode else R.string.audio_book_mode)
+                    if (lyricsLayoutButton.text != label) lyricsLayoutButton.text = label
+                }
                 add(R.string.playback_speed)
                 add(R.string.background_playback)
                 if (tracks.containsType(C.TRACK_TYPE_AUDIO)) add(R.string.audio_gain)

@@ -52,6 +52,13 @@ internal class MusicStage(context: Context, private val backgroundView: View, pr
         lyricColumn.visibility = if (split && text == null) VISIBLE else GONE
     }
 
+    var audioBookMode = false
+        set(value) {
+            if (field == value) return
+            field = value
+            requestLayout()
+        }
+
     var split = false
         set(value) {
             if (field == value) return
@@ -222,8 +229,8 @@ internal class MusicStage(context: Context, private val backgroundView: View, pr
         val bodyHeight = (height - footer.measuredHeight).coerceAtLeast(1)
         val top = dp(8)
         val gap = dp(6)
-        leftColumn = minOf(bodyHeight - top - gap - title.lineHeight,
-            (contentWidth - dp(16)) / 2).coerceAtLeast(1)
+        val columnsWidth = (contentWidth - dp(16)).coerceAtLeast(2)
+        leftColumn = if (audioBookMode) (columnsWidth * 0.35f).toInt().coerceAtLeast(1) else columnsWidth / 2
         title.measure(exact(leftColumn + contentMargin(safeLeft) - defaultMargin), unspecified)
         val side = minOf(leftColumn, bodyHeight - top - gap - title.measuredHeight).coerceAtLeast(1)
         val artWidth = if (split) side else width
