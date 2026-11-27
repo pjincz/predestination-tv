@@ -89,7 +89,10 @@ internal class TvOsd(context: Context) : LinearLayout(context) {
     var seekFraction: (Double) -> Unit = {}
     private val handler = Handler(Looper.getMainLooper())
     private val timeout = Runnable { hide() }
-    private var lastButton = 0
+    private val extras = LinearLayout(context)
+    private val extraScroll = HorizontalScrollView(context).apply { addView(extras); visibility = GONE }
+    private var defaultButton = R.string.play_pause
+    private var mediaControls = true
     private var dragging = false
     var visibilityChanged: () -> Unit = {}
 
@@ -107,6 +110,7 @@ internal class TvOsd(context: Context) : LinearLayout(context) {
             addView(clock, LayoutParams(-2, -2))
         })
         addView(timeline, LayoutParams(-1, dp(24)))
+        addView(extraScroll)
         addView(HorizontalScrollView(context).apply {
             isHorizontalScrollBarEnabled = false
             addView(buttons)
@@ -127,9 +131,8 @@ internal class TvOsd(context: Context) : LinearLayout(context) {
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
-    fun addButton(label: String, action: () -> Unit): Button {
-        val index = buttons.childCount
-        buttons.addView(Button(context).apply {
+    private fun makeButton(row: LinearLayout, label: String, action: () -> Unit): Button {
+        row.addView(Button(context).apply {
             text = label
             textSize = 16f
             isAllCaps = false
@@ -140,20 +143,55 @@ internal class TvOsd(context: Context) : LinearLayout(context) {
             setBackgroundResource(R.drawable.osd_focus)
             setTextColor(ColorStateList(arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()),
                 intArrayOf(context.getColor(R.color.osd_focus_text), Color.WHITE)))
-            setOnFocusChangeListener { _, focused -> if (focused) lastButton = index }
             setOnClickListener { action(); touch() }
         }, LayoutParams(-2, dp(48)).apply { setMargins(dp(4), dp(10), dp(4), 0) })
-        return buttons.getChildAt(index) as Button
+        return row.getChildAt(row.childCount - 1) as Button
     }
 
+    fun addButton(label: String, action: () -> Unit) = makeButton(buttons, label, action)
+
     fun addButton(label: Int, action: () -> Unit): Button =
-        addButton(context.tr(label), action).apply { tag = label }
+        makeButton(buttons, context.tr(label), action).apply { tag = label }
+
+    fun extra(label: Int, action: () -> Unit): Button =
+        makeButton(extras, context.tr(label), action).apply { tag = label }
+
+    private fun controls(row: LinearLayout) = (0 until row.childCount).map { row.getChildAt(it) as Button }
 
     fun refreshLanguage() {
-        for (index in 0 until buttons.childCount) {
-            val button = buttons.getChildAt(index) as Button
-            (button.tag as? Int)?.let { button.text = context.tr(it) }
+        for (button in controls(buttons) + controls(extras)) (button.tag as? Int)?.let { button.text = context.tr(it) }
+    }
+
+    fun configure(primary: Set<Int>, enabled: Map<Int, Boolean>, secondary: Set<Int>, default: Int,
+                  transport: Boolean, hasDuration: Boolean, seekable: Boolean) {
+        if (defaultButton != default) hide()
+        defaultButton = default
+        mediaControls = transport
+        for (button in controls(buttons) + controls(extras)) {
+            val id = button.tag as Int
+            button.visibility = if (id in primary || id in secondary) VISIBLE else GONE
+            button.isEnabled = enabled[id] != false
+            button.alpha = if (button.isEnabled) 1f else 0.4f
         }
+        timeline.visibility = if (transport && hasDuration) VISIBLE else GONE
+        timeline.isEnabled = seekable
+        clock.visibility = timeline.visibility
+        if (visibility == VISIBLE && !hasFocus()) focusDefault()
+    }
+
+    private fun focusDefault() { (buttons.findViewWithTag<Button>(defaultButton) ?: buttons.getChildAt(0))?.requestFocus() }
+
+    fun toggleMore() {
+        if (collapseMore()) return
+        extraScroll.visibility = VISIBLE
+        controls(extras).firstOrNull { it.visibility == VISIBLE }?.requestFocus()
+    }
+
+    fun collapseMore(): Boolean {
+        if (extraScroll.visibility != VISIBLE) return false
+        extraScroll.visibility = GONE
+        buttons.findViewWithTag<Button>(R.string.osd_more)?.requestFocus()
+        return true
     }
 
     fun show() {
@@ -161,17 +199,14 @@ internal class TvOsd(context: Context) : LinearLayout(context) {
         visibility = VISIBLE
         if (wasHidden) visibilityChanged()
 
-        if (wasHidden || !hasFocus()) {
-            val button = buttons.getChildAt(lastButton)
-            if (button?.visibility == VISIBLE) button.requestFocus()
-            else buttons.getChildAt(0)?.requestFocus()
-        }
+        if (wasHidden || !hasFocus()) focusDefault()
         touch()
     }
 
     fun hide() {
         val wasVisible = visibility == VISIBLE
         handler.removeCallbacks(timeout)
+        extraScroll.visibility = GONE
         clearFocus()
         visibility = GONE
         if (wasVisible) visibilityChanged()
@@ -196,7 +231,7 @@ internal class TvOsd(context: Context) : LinearLayout(context) {
         val confirm = key in listOf(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER)
         if (confirm && event.repeatCount > 0) return true
         if (visibility != VISIBLE) {
-            when (key) {
+            if (mediaControls) when (key) {
                 KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
                     seek(if (key == KeyEvent.KEYCODE_DPAD_LEFT) -10 else 10)
                     return true
@@ -206,25 +241,37 @@ internal class TvOsd(context: Context) : LinearLayout(context) {
                     return true
                 }
             }
-            if (confirm) lastButton = 0
             show()
             return true
         }
         touch()
         when (key) {
             KeyEvent.KEYCODE_MENU -> show()
-            KeyEvent.KEYCODE_DPAD_UP -> timeline.requestFocus()
-            KeyEvent.KEYCODE_DPAD_DOWN -> buttons.getChildAt(lastButton)?.requestFocus()
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
             KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                val direction = if (key == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1
-                if (timeline.hasFocus()) seek(direction * 10)
-                else {
-                    lastButton = (lastButton + direction).coerceIn(0, (buttons.childCount - 1).coerceAtLeast(0))
-                    buttons.getChildAt(lastButton)?.requestFocus()
+                val direction = when (key) {
+                    KeyEvent.KEYCODE_DPAD_UP -> View.FOCUS_UP
+                    KeyEvent.KEYCODE_DPAD_DOWN -> View.FOCUS_DOWN
+                    KeyEvent.KEYCODE_DPAD_LEFT -> View.FOCUS_LEFT
+                    else -> View.FOCUS_RIGHT
                 }
+                if (timeline.hasFocus() && direction in listOf(View.FOCUS_LEFT, View.FOCUS_RIGHT))
+                    seek(if (direction == View.FOCUS_LEFT) -10 else 10)
+                else if (direction == View.FOCUS_LEFT || direction == View.FOCUS_RIGHT) {
+                    val row = if (extras.hasFocus()) extras else buttons
+                    val available = controls(row).filter { it.isEnabled && it.visibility == VISIBLE }
+                    val step = if (direction == View.FOCUS_LEFT) -1 else 1
+                    available.getOrNull(available.indexOf(findFocus()) + step)?.requestFocus()
+                } else if (direction == View.FOCUS_UP && buttons.hasFocus() && extraScroll.visibility == VISIBLE) {
+                    controls(extras).firstOrNull { it.visibility == VISIBLE }?.requestFocus()
+                } else if (direction == View.FOCUS_UP && timeline.isEnabled && timeline.visibility == VISIBLE) {
+                    timeline.requestFocus()
+                } else if (direction == View.FOCUS_DOWN && extras.hasFocus()) {
+                    buttons.findViewWithTag<Button>(R.string.osd_more)?.requestFocus()
+                } else if (direction == View.FOCUS_DOWN) focusDefault()
             }
             else -> if (confirm) {
-                if (timeline.hasFocus()) toggle() else buttons.getChildAt(lastButton)?.performClick()
+                if (timeline.hasFocus()) toggle() else (findFocus() as? Button)?.performClick()
             }
         }
         return true

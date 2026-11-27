@@ -76,7 +76,51 @@ internal class TvActivity : Activity(), Renderer {
         }
     }
     private lateinit var osd: TvOsd
-    private lateinit var playlistButton: android.widget.Button
+    private val history by lazy { getSharedPreferences("last_media", MODE_PRIVATE) }
+
+    private fun remember(url: String, position: Long, image: Boolean = false) {
+        if (history.getString("url", null) == url && history.getLong("position", 0) == position &&
+            history.getBoolean("image", false) == image) return
+        history.edit().putString("url", url).putLong("position", position)
+            .putBoolean("image", image).apply()
+    }
+
+    private fun rememberPosition() {
+        if (!playerActive) return
+        val url = player.currentMediaItem?.localConfiguration?.uri ?: return
+        val resumeAt = when (player.playbackState) {
+            Player.STATE_ENDED -> 0L
+            Player.STATE_READY -> player.currentPosition.let { position ->
+                if (player.duration > 0 && position >= player.duration) 0L else position
+            }
+            else -> return
+        }
+        remember(url.toString(), resumeAt)
+    }
+
+    private fun playLast() {
+        val last = history.getString("url", null) ?: return
+        val saved = history.getLong("position", 0)
+        if (history.getBoolean("image", false)) {
+            setCurrentTransportUri(last, "<class xmlns='urn:schemas-upnp-org:metadata-1-0/upnp/'>object.item.imageItem.photo</class>")
+            startPlayback()
+        } else {
+            setCurrentTransportUri("", "")
+            uri = last
+            player.setMediaItem(MediaItem.fromUri(last), saved)
+            player.prepare()
+            player.play()
+        }
+    }
+
+    private fun openFile() {
+        val pick = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("audio/*", "video/*"))
+        try { startActivityForResult(pick, 43) }
+        catch (_: android.content.ActivityNotFoundException) {
+            Toast.makeText(this, tr(R.string.osd_no_picker), Toast.LENGTH_SHORT).show()
+        }
+    }
     private var playlistDialog: AlertDialog? = null
     private var playlistLoaded = false
     private lateinit var status: TextView
@@ -128,6 +172,7 @@ internal class TvActivity : Activity(), Renderer {
 
     private val refresh = object : Runnable {
         override fun run() {
+            rememberPosition()
             refreshLanguage()
             updateStatus()
             checkIdleScreen()
@@ -173,16 +218,19 @@ internal class TvActivity : Activity(), Renderer {
             seek = { seconds -> seekFromOsd(position() + seconds) }
             skip = ::skipFromOsd
             seekFraction = { fraction -> seekFromOsd(duration() * fraction) }
-            addButton(R.string.play_pause) { togglePlayback() }
             addButton(R.string.previous) { skipFromOsd(false) }
+            addButton(R.string.play_pause) { togglePlayback() }
             addButton(R.string.next) { skipFromOsd(true) }
-            playlistButton = addButton(R.string.choose_track) { showPlaylist() }.apply { visibility = View.GONE }
             addButton(R.string.stop) { stopPlayback() }
-            addButton(R.string.subtitles) { showTracks(C.TRACK_TYPE_TEXT) }
-            addButton(R.string.audio_tracks) { showTracks(C.TRACK_TYPE_AUDIO) }
-            addButton(R.string.background_playback) { playInBackground() }
-            addButton(R.string.playback_speed) { showPlaybackSpeed() }
-            addButton(R.string.audio_gain) { showGainDialog() }
+            addButton(R.string.osd_more) { toggleMore() }
+            addButton(R.string.osd_last) { playLast() }
+            addButton(R.string.osd_open) { openFile() }
+            extra(R.string.choose_track) { showPlaylist() }
+            extra(R.string.subtitles) { showTracks(C.TRACK_TYPE_TEXT) }
+            extra(R.string.audio_tracks) { showTracks(C.TRACK_TYPE_AUDIO) }
+            extra(R.string.background_playback) { playInBackground() }
+            extra(R.string.playback_speed) { showPlaybackSpeed() }
+            extra(R.string.audio_gain) { showGainDialog() }
         }
         status = TextView(this).apply {
             setBackgroundColor(android.graphics.Color.BLACK)
@@ -220,11 +268,11 @@ internal class TvActivity : Activity(), Renderer {
             visibility = View.GONE
         }
         setContentView(TvRemoteFrame(this) { event ->
-            !wallPage.active && ::player.isInitialized && !isWaiting() &&
+            !wallPage.active && playerActive &&
                 (handleEndedKey(event) || osd.handleKey(event))
         }.apply {
             setOnClickListener {
-                if (::player.isInitialized && !isWaiting()) {
+                if (playerActive && !wallPage.active) {
                     if (osd.visibility == View.VISIBLE) osd.hide() else osd.show()
                 }
             }
@@ -368,6 +416,7 @@ internal class TvActivity : Activity(), Renderer {
                 }
 
                 override fun onPlaybackStateChanged(playbackState: Int) {
+                    if (playbackState == Player.STATE_ENDED) rememberPosition()
                     endedUntil = if (playbackState == Player.STATE_ENDED && nextUri.isEmpty() &&
                         player.currentTracks.isTypeSelected(C.TRACK_TYPE_VIDEO)) {
                         android.os.SystemClock.elapsedRealtime() + 10_000L
@@ -461,6 +510,7 @@ internal class TvActivity : Activity(), Renderer {
     }
 
     override fun onStop() {
+        rememberPosition()
         leaveWallPage()
         playlistDialog?.dismiss()
         exitHint?.cancel()
@@ -642,7 +692,7 @@ internal class TvActivity : Activity(), Renderer {
         if (sleeping) return
         val idle = resumed &&
             hasWindowFocus() && adminDialog?.isShowing != true && updateDialog?.isShowing != true &&
-            gainDialog?.isShowing != true && exitDialog?.isShowing != true && isWaiting()
+            gainDialog?.isShowing != true && exitDialog?.isShowing != true && osd.visibility != View.VISIBLE && isWaiting()
         val now = android.os.SystemClock.elapsedRealtime()
         if (idle && !wallPage.active) checkRelease()
         if (config.url.isNotEmpty()) {
@@ -752,6 +802,7 @@ internal class TvActivity : Activity(), Renderer {
         lastBackAt = now
         if (exitDialog?.isShowing != true && osd.visibility == View.VISIBLE) {
             exitHint?.cancel()
+            if (osd.collapseMore()) return
             osd.hide()
             return
         }
@@ -1007,6 +1058,7 @@ internal class TvActivity : Activity(), Renderer {
     }
 
     private fun stopPlayback() {
+        rememberPosition()
         endedUntil = 0L
         leaveWallPage()
         playlistDialog?.dismiss()
@@ -1064,6 +1116,12 @@ internal class TvActivity : Activity(), Renderer {
     @Deprecated("Uses the platform installer activity result to release the staged APK.")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 43 && resultCode == RESULT_OK) {
+            val selected = data?.data ?: return
+            runCatching { contentResolver.takePersistableUriPermission(selected, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            pendingOpen = Intent(Intent.ACTION_VIEW, selected)
+            if (playerActive) consumeExternalMedia()
+        }
         if (requestCode == 42) {
             val apk = FileProvider.getUriForFile(this, "$packageName.updates", apkUpdate.pending)
             revokeUriPermission(apk, Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -1228,7 +1286,6 @@ internal class TvActivity : Activity(), Renderer {
         val showRecord = !waiting && audioOnly && !showArtwork
         musicBackground.visibility = if (showRecord) View.VISIBLE else View.GONE
         musicBackground.setPlaying(showRecord && player.isPlaying)
-        if (waiting) osd.hide()
         status.visibility = if (waiting) View.VISIBLE else View.GONE
         osd.title.text = TvOsd.displayTitle(player.mediaMetadata.title?.toString(), currentTrackUri(),
             if (player.mediaItemCount <= 1) castTitle else null, tr(R.string.cast_media))
@@ -1246,8 +1303,33 @@ internal class TvActivity : Activity(), Renderer {
         }
         val showPlaylist = !waiting && player.mediaItemCount > 0 &&
             (playlistLoaded || player.mediaItemCount > 1)
-        if (!showPlaylist && playlistButton.hasFocus()) osd.buttons.getChildAt(0)?.requestFocus()
-        playlistButton.visibility = if (showPlaylist) View.VISIBLE else View.GONE
+        val hasLast = history.contains("url")
+        val transport = !waiting && imageState == null
+        val primary = when {
+            waiting -> setOf(R.string.osd_last, R.string.osd_open)
+            transport -> setOf(R.string.previous, R.string.play_pause, R.string.next, R.string.stop, R.string.osd_more)
+            else -> setOf(R.string.stop)
+        }
+        val secondary = buildSet {
+            if (transport) {
+                add(R.string.playback_speed)
+                add(R.string.background_playback)
+                if (tracks.containsType(C.TRACK_TYPE_AUDIO)) add(R.string.audio_gain)
+                if (!audioOnly && tracks.containsType(C.TRACK_TYPE_TEXT)) add(R.string.subtitles)
+                if (tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }.sumOf { it.length } > 1)
+                    add(R.string.audio_tracks)
+                if (showPlaylist) add(R.string.choose_track)
+            }
+        }
+        val default = when {
+            waiting -> if (hasLast) R.string.osd_last else R.string.osd_open
+            transport -> R.string.play_pause
+            else -> R.string.stop
+        }
+        osd.configure(primary, mapOf(R.string.osd_last to hasLast,
+            R.string.previous to player.hasPreviousMediaItem(),
+            R.string.next to (player.hasNextMediaItem() || nextUri.isNotEmpty())),
+            secondary, default, transport, duration() > 0, player.isCurrentMediaItemSeekable)
         if (showPlaylist) {
             osd.playbackState.append(" ${player.currentMediaItemIndex + 1}/${player.mediaItemCount}")
         }
@@ -1297,6 +1379,7 @@ internal class TvActivity : Activity(), Renderer {
             AppLog.record("TvExoImage", "Loading image: $uri")
             castImage.loadUrl(uri, maxEdge = 3840, maxBytes = 32 * 1024 * 1024) { success ->
                 if (success) {
+                    remember(uri, 0, true)
                     if (imageState == "TRANSITIONING") imageState = "PLAYING"
                 } else {
                     imageState = "STOPPED"
