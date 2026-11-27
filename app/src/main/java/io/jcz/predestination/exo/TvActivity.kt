@@ -62,6 +62,7 @@ internal class TvActivity : Activity(), Renderer {
         OnlineLyrics(java.io.File(filesDir, "lyrics-v1"), version)
     }
     private var onlineLyricQuery: LyricQuery? = null
+    private var subtitleRead: java.util.concurrent.Future<*>? = null
     private var lyricGeneration = 0
     private var lyricStatus = R.string.lyrics_unavailable
     private var lyricKey: Any? = null
@@ -398,6 +399,18 @@ internal class TvActivity : Activity(), Renderer {
             })
             addListener(object : Player.Listener {
                 override fun onTracksChanged(tracks: Tracks) {
+                    if (tracks.isTypeSelected(C.TRACK_TYPE_AUDIO) && !tracks.containsType(C.TRACK_TYPE_VIDEO) &&
+                        !tracks.isTypeSelected(C.TRACK_TYPE_TEXT) &&
+                        C.TRACK_TYPE_TEXT !in player.trackSelectionParameters.disabledTrackTypes) {
+                        val group = tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_TEXT &&
+                            (0 until it.length).any(it::isTrackSupported) }
+                        if (group != null) {
+                            val index = (0 until group.length).first(group::isTrackSupported)
+                            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                                .setOverrideForType(androidx.media3.common.TrackSelectionOverride(group.mediaTrackGroup, index))
+                                .build()
+                        }
+                    }
                     gainDialog?.dismiss()
                     gainDialog = null
                     val audioGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
@@ -1195,7 +1208,14 @@ internal class TvActivity : Activity(), Renderer {
     }
 
     private fun updateLyrics() {
-        val key = if (musicMode) player.currentMediaItemIndex to player.currentMediaItem else null
+        val selectedText = musicMode && player.currentTracks.isTypeSelected(C.TRACK_TYPE_TEXT)
+        val timedTracks = if (selectedText) player.currentTracks.groups.filter { group ->
+            group.type == C.TRACK_TYPE_TEXT && (group.getTrackFormat(0).let {
+                it.sampleMimeType == MimeTypes.APPLICATION_TX3G || it.codecs == MimeTypes.APPLICATION_TX3G
+            })
+        } else emptyList()
+        val ordinal = timedTracks.indexOfFirst { it.isSelected }
+        val key = if (musicMode) Triple(player.currentMediaItem, player.currentMediaItemIndex, ordinal) else null
         val formats = if (musicMode) player.currentTracks.groups
             .filter { it.type == C.TRACK_TYPE_AUDIO }
             .flatMap { group -> (0 until group.length).filter { group.isTrackSelected(it) }
@@ -1206,11 +1226,26 @@ internal class TvActivity : Activity(), Renderer {
             lyricStatus = R.string.lyrics_unavailable
             lyricKey = key
             lyricFormats = formats
-            lyrics = EmbeddedLyrics.from(formats)
+            subtitleRead?.cancel(true)
+            lyrics = if (selectedText) EmbeddedLyrics(emptyList()) else EmbeddedLyrics.from(formats)
+            val source = player.currentMediaItem?.localConfiguration?.uri
+            if (ordinal >= 0 && source != null) {
+                val generation = lyricGeneration
+                subtitleRead = playlistExecutor.submit {
+                    val result = runCatching { TimedTextLyrics.read(applicationContext, source, ordinal) }
+                    main.post {
+                        if (playerActive && generation == lyricGeneration && !isDestroyed) {
+                            result.onSuccess { lyrics = it }
+                            AppLog.record("TvExoLyrics", "Timed text lines=${lyrics.lines.size} error=${result.exceptionOrNull()?.javaClass?.simpleName}")
+                            updateStatus()
+                        }
+                    }
+                }
+            }
             musicStage.updateLyrics(EmbeddedLyrics(emptyList()), 0)
             if (musicMode) AppLog.record("TvExoLyrics", "Embedded timed lyrics: lines=${lyrics.lines.size}")
         }
-        if (musicMode && lyrics.lines.isEmpty() && player.duration in 1000..3_600_000) {
+        if (musicMode && !selectedText && lyrics.lines.isEmpty() && player.duration in 1000..3_600_000) {
             val media = player.mediaMetadata
             val cast = if (player.mediaItemCount == 1) metadata else ""
             val ns = "urn:schemas-upnp-org:metadata-1-0/upnp/"
@@ -1242,7 +1277,11 @@ internal class TvActivity : Activity(), Renderer {
             }
         }
         musicStage.split = musicMode
-        musicStage.showLyricStatus(if (lyrics.lines.isEmpty()) tr(lyricStatus) else null)
+        musicStage.showLyricStatus(when {
+            lyrics.lines.isNotEmpty() -> null
+            selectedText -> player.currentCues.cues.mapNotNull { it.text }.joinToString("\n")
+            else -> tr(lyricStatus)
+        })
         main.removeCallbacks(lyricRefresh)
         lyricRefresh.run()
     }
@@ -1315,7 +1354,7 @@ internal class TvActivity : Activity(), Renderer {
                 add(R.string.playback_speed)
                 add(R.string.background_playback)
                 if (tracks.containsType(C.TRACK_TYPE_AUDIO)) add(R.string.audio_gain)
-                if (!audioOnly && tracks.containsType(C.TRACK_TYPE_TEXT)) add(R.string.subtitles)
+                if (tracks.containsType(C.TRACK_TYPE_TEXT)) add(R.string.subtitles)
                 if (tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }.sumOf { it.length } > 1)
                     add(R.string.audio_tracks)
                 if (showPlaylist) add(R.string.choose_track)

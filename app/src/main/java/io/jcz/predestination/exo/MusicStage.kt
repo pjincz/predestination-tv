@@ -5,7 +5,6 @@ import android.graphics.Color
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
-import android.widget.LinearLayout
 import android.widget.TextView
 
 /** Keeps artwork stationary when the OSD opens; reserves space for music information below. */
@@ -19,11 +18,16 @@ internal class MusicStage(context: Context, background: View, artwork: View) : F
     private var skipNextAnimation = false
     private var scrollAnimator: android.animation.ValueAnimator? = null
     private val colorEvaluator = android.animation.ArgbEvaluator()
-    private val lyricColumn = LinearLayout(context).apply {
-        orientation = LinearLayout.VERTICAL
-        gravity = Gravity.CENTER_VERTICAL
-        visibility = GONE
-    }
+    private var animationProgress = 1f
+    private val lyricColumn = object : FrameLayout(context) {
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), MeasureSpec.getSize(heightMeasureSpec))
+            for (row in rows) {
+                row.measure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+            }
+            transition(animationProgress)
+        }
+    }.apply { visibility = GONE }
     private val lyricStatus = TextView(context).apply {
         gravity = Gravity.CENTER
         textSize = 19f
@@ -68,7 +72,10 @@ internal class MusicStage(context: Context, background: View, artwork: View) : F
         lyrics = value
         positionMs = position
         skipNextAnimation = false
-        refreshText()
+        if (changed) {
+            refreshText()
+            transition(1f)
+        }
         if (animate) {
             // New rows start one line below their final position, preserving their old screen positions.
             transition(0f)
@@ -93,31 +100,35 @@ internal class MusicStage(context: Context, background: View, artwork: View) : F
     }
 
     private fun transition(progress: Float) {
+        animationProgress = progress
         val middle = rows.size / 2
+        var top = 0f
+        var previousCenter = 0f
+        var currentCenter = 0f
         rows.forEachIndexed { index, row ->
             val emphasis = when (index) {
                 middle -> progress
                 middle - 1 -> 1f - progress
                 else -> 0f
             }
-            row.textSize = 19f + 6f * emphasis
-            val height = textHeight(row) + lineGap
-            if (row.layoutParams.height != height) {
-                row.layoutParams = row.layoutParams.apply { this.height = height }
-            }
+            val scale = 0.8f + 0.2f * emphasis
+            row.pivotX = columnWidth / 2f
+            row.pivotY = 0f
+            row.scaleX = scale
+            row.scaleY = scale
             row.alpha = 0.7f + 0.3f * emphasis
             row.setTextColor(colorEvaluator.evaluate(emphasis,
                 context.getColor(R.color.player_text_secondary), Color.WHITE) as Int)
+            row.translationY = top
+            val height = row.measuredHeight * scale
+            if (index == middle - 1) previousCenter = top + height / 2
+            if (index == middle) currentCenter = top + height / 2
+            top += height + lineGap
         }
-        if (rows.isEmpty()) {
-            lyricColumn.translationY = 0f
-            return
-        }
-        val heights = rows.map { it.layoutParams.height }
-        val centerOffset = heights.take(middle).sum() + heights[middle] / 2f - heights.sum() / 2f
-        val step = (heights.getOrElse(middle - 1) { heights[middle] } + heights[middle]) / 2f
-        // Variable-height rows stay evenly spaced; interpolate the anchor from the old to the new line.
-        lyricColumn.translationY = step * (1f - progress) - centerOffset
+        val anchor = if (middle == 0) currentCenter else
+            previousCenter + (currentCenter - previousCenter) * progress
+        val offset = columnHeight / 2f - anchor
+        rows.forEach { it.translationY += offset }
     }
 
     override fun onDetachedFromWindow() {
@@ -135,9 +146,8 @@ internal class MusicStage(context: Context, background: View, artwork: View) : F
     }
 
     private val rowSizing by lazy {
-        val probe = TextView(context).apply { includeFontPadding = false; textSize = 19f }
-        val normalHeight = textHeight(probe) + lineGap
-        probe.textSize = 25f
+        val probe = TextView(context).apply { includeFontPadding = false; textSize = 25f }
+        val normalHeight = (textHeight(probe) * 0.8f).toInt() + lineGap
         val extra = textHeight(probe) + lineGap - normalHeight
         normalHeight to extra
     }
@@ -154,19 +164,21 @@ internal class MusicStage(context: Context, background: View, artwork: View) : F
             val current = index == count / 2
             val row = TextView(context).apply {
                 gravity = Gravity.CENTER
-                textSize = if (current) 25f else 19f
+                textSize = 25f
                 setTextColor(if (current) Color.WHITE else context.getColor(R.color.player_text_secondary))
                 alpha = if (current) 1f else 0.7f
                 includeFontPadding = false
-                setSingleLine(true)
-                ellipsize = android.text.TextUtils.TruncateAt.END
+                isSingleLine = false
                 setShadowLayer(dp(3).toFloat(), 0f, dp(1).toFloat(), Color.BLACK)
             }
             rows.add(row)
-            lyricColumn.addView(row, LinearLayout.LayoutParams(-1, textHeight(row) + lineGap))
+            lyricColumn.addView(row, LayoutParams(-1, LayoutParams.WRAP_CONTENT, Gravity.TOP))
         }
         refreshText()
     }
+
+    private var columnWidth = 0
+    private var columnHeight = 0
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val width = MeasureSpec.getSize(widthMeasureSpec)
@@ -175,7 +187,9 @@ internal class MusicStage(context: Context, background: View, artwork: View) : F
         val areaHeight = if (split) (height - dp(112)).coerceAtLeast(height / 2) else height
         val padding = if (split) dp(20) else 0
         val areaWidth = if (split) width / 2 else width
-        sizeRows((areaHeight - padding * 2).coerceAtLeast(1))
+        columnWidth = (areaWidth - padding * 2).coerceAtLeast(1)
+        columnHeight = (areaHeight - padding * 2).coerceAtLeast(1)
+        sizeRows(columnHeight)
         for (index in 0 until childCount) {
             getChildAt(index).measure(
                 MeasureSpec.makeMeasureSpec((areaWidth - padding * 2).coerceAtLeast(1), MeasureSpec.EXACTLY),
