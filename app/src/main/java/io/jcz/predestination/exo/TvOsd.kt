@@ -90,7 +90,7 @@ internal class TvOsd(context: Context) : LinearLayout(context) {
     private val handler = Handler(Looper.getMainLooper())
     private val timeout = Runnable { hide() }
     private val extras = LinearLayout(context)
-    private val extraScroll = HorizontalScrollView(context).apply { addView(extras); visibility = GONE }
+    private var moreMenu: PopupMenu? = null
     private var defaultButton = R.string.play_pause
     private var mediaControls = true
     private var dragging = false
@@ -110,7 +110,6 @@ internal class TvOsd(context: Context) : LinearLayout(context) {
             addView(clock, LayoutParams(-2, -2))
         })
         addView(timeline, LayoutParams(-1, dp(24)))
-        addView(extraScroll)
         addView(HorizontalScrollView(context).apply {
             isHorizontalScrollBarEnabled = false
             addView(buttons)
@@ -183,14 +182,30 @@ internal class TvOsd(context: Context) : LinearLayout(context) {
 
     fun toggleMore() {
         if (collapseMore()) return
-        extraScroll.visibility = VISIBLE
-        controls(extras).firstOrNull { it.visibility == VISIBLE }?.requestFocus()
+        val anchor = buttons.findViewWithTag<Button>(R.string.osd_more) ?: return
+        val popup = PopupMenu(context, anchor, Gravity.START)
+        controls(extras).filter { it.visibility == VISIBLE }.forEach { button ->
+            popup.menu.add(button.text).apply {
+                isEnabled = button.isEnabled
+                setOnMenuItemClickListener { button.performClick() }
+            }
+        }
+        if (!popup.menu.hasVisibleItems()) return
+        popup.setOnDismissListener {
+            moreMenu = null
+            if (visibility == VISIBLE) {
+                anchor.requestFocus()
+                touch()
+            }
+        }
+        moreMenu = popup
+        handler.removeCallbacks(timeout)
+        popup.show()
     }
 
     fun collapseMore(): Boolean {
-        if (extraScroll.visibility != VISIBLE) return false
-        extraScroll.visibility = GONE
-        buttons.findViewWithTag<Button>(R.string.osd_more)?.requestFocus()
+        val popup = moreMenu ?: return false
+        popup.dismiss()
         return true
     }
 
@@ -206,7 +221,7 @@ internal class TvOsd(context: Context) : LinearLayout(context) {
     fun hide() {
         val wasVisible = visibility == VISIBLE
         handler.removeCallbacks(timeout)
-        extraScroll.visibility = GONE
+        moreMenu?.dismiss()
         clearFocus()
         visibility = GONE
         if (wasVisible) visibilityChanged()
@@ -214,7 +229,7 @@ internal class TvOsd(context: Context) : LinearLayout(context) {
 
     private fun touch() {
         handler.removeCallbacks(timeout)
-        if (visibility == VISIBLE) handler.postDelayed(timeout, 10000)
+        if (visibility == VISIBLE && moreMenu == null) handler.postDelayed(timeout, 10000)
     }
 
     fun updateProgress(position: Double, duration: Double, seekable: Boolean) {
@@ -258,16 +273,13 @@ internal class TvOsd(context: Context) : LinearLayout(context) {
                 if (timeline.hasFocus() && direction in listOf(View.FOCUS_LEFT, View.FOCUS_RIGHT))
                     seek(if (direction == View.FOCUS_LEFT) -10 else 10)
                 else if (direction == View.FOCUS_LEFT || direction == View.FOCUS_RIGHT) {
-                    val row = if (extras.hasFocus()) extras else buttons
-                    val available = controls(row).filter { it.isEnabled && it.visibility == VISIBLE }
+                    val available = controls(buttons).filter { it.isEnabled && it.visibility == VISIBLE }
                     val step = if (direction == View.FOCUS_LEFT) -1 else 1
                     available.getOrNull(available.indexOf(findFocus()) + step)?.requestFocus()
-                } else if (direction == View.FOCUS_UP && buttons.hasFocus() && extraScroll.visibility == VISIBLE) {
-                    controls(extras).firstOrNull { it.visibility == VISIBLE }?.requestFocus()
+
                 } else if (direction == View.FOCUS_UP && timeline.isEnabled && timeline.visibility == VISIBLE) {
                     timeline.requestFocus()
-                } else if (direction == View.FOCUS_DOWN && extras.hasFocus()) {
-                    buttons.findViewWithTag<Button>(R.string.osd_more)?.requestFocus()
+
                 } else if (direction == View.FOCUS_DOWN) focusDefault()
             }
             else -> if (confirm) {
@@ -278,6 +290,7 @@ internal class TvOsd(context: Context) : LinearLayout(context) {
     }
 
     override fun onDetachedFromWindow() {
+        moreMenu?.dismiss()
         handler.removeCallbacks(timeout)
         super.onDetachedFromWindow()
     }
