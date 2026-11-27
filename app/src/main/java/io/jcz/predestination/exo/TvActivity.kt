@@ -917,6 +917,7 @@ internal class TvActivity : Activity(), Renderer {
 
     private fun enableSwipeSeeking(surface: View) {
         val slop = ViewConfiguration.get(this).scaledTouchSlop
+        val edgeMargin = 24f * resources.displayMetrics.density
         var startX = 0f
         var startY = 0f
         var startSeconds = 0.0
@@ -930,7 +931,13 @@ internal class TvActivity : Activity(), Renderer {
                     startY = event.y
                     horizontal = false
                     aborted = false
-                    track = if (playerActive && !wallPage.active && !isWaiting() &&
+                    val gestures = androidx.core.view.ViewCompat.getRootWindowInsets(view)
+                        ?.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.systemGestures())
+                    val atEdge = startX <= maxOf(edgeMargin, gestures?.left?.toFloat() ?: 0f) ||
+                        view.width - startX <= maxOf(edgeMargin, gestures?.right?.toFloat() ?: 0f) ||
+                        startY <= maxOf(edgeMargin, gestures?.top?.toFloat() ?: 0f) ||
+                        view.height - startY <= maxOf(edgeMargin, gestures?.bottom?.toFloat() ?: 0f)
+                    track = if (!atEdge && playerActive && !wallPage.active && !isWaiting() &&
                         player.isCurrentMediaItemSeekable) player.currentMediaItem else null
                     startSeconds = if (track != null) position() else 0.0
                 }
