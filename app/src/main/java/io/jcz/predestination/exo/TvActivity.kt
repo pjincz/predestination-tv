@@ -171,6 +171,9 @@ internal class TvActivity : Activity(), Renderer {
     private val localizedDialogs = mutableListOf<AlertDialog>()
     private var playlistError: Int? = null
     private var endedUntil = 0L
+    private lateinit var playButton: android.widget.Button
+    private lateinit var gestureFeedback: TextView
+    private val hideGestureFeedback = Runnable { gestureFeedback.visibility = View.GONE }
     private lateinit var endedCountdown: TextView
 
     private val refresh = object : Runnable {
@@ -222,7 +225,7 @@ internal class TvActivity : Activity(), Renderer {
             skip = ::skipFromOsd
             seekFraction = { fraction -> seekFromOsd(duration() * fraction) }
             addButton(R.string.previous) { skipFromOsd(false) }
-            addButton(R.string.play_pause) { togglePlayback() }
+            playButton = addButton(R.string.play_pause) { togglePlayback() }
             addButton(R.string.next) { skipFromOsd(true) }
             addButton(R.string.stop) { stopPlayback() }
             addButton(R.string.osd_more) { toggleMore() }
@@ -284,7 +287,7 @@ internal class TvActivity : Activity(), Renderer {
                     if (osd.visibility == View.VISIBLE) osd.hide() else osd.show()
                 }
             }
-            enableSwipeSeeking(this)
+            enablePlaybackGestures(this)
             addView(video, FrameLayout.LayoutParams(-1, -1))
             addView(musicStage, FrameLayout.LayoutParams(-1, -1))
             addView(status, FrameLayout.LayoutParams(-1, -1))
@@ -292,6 +295,14 @@ internal class TvActivity : Activity(), Renderer {
             addView(bufferingPanel, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
             addView(osd, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
             addView(sleepCountdown, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+            gestureFeedback = TextView(this@TvActivity).apply {
+                textSize = 36f
+                setTextColor(android.graphics.Color.WHITE)
+                gravity = Gravity.CENTER
+                setShadowLayer(5f, 0f, 1f, android.graphics.Color.BLACK)
+                visibility = View.GONE
+            }
+            addView(gestureFeedback, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
             addView(endedCountdown, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
         })
         osd.visibilityChanged = ::updateMusicInfoVisibility
@@ -537,6 +548,8 @@ internal class TvActivity : Activity(), Renderer {
     }
 
     override fun onStop() {
+        main.removeCallbacks(hideGestureFeedback)
+        gestureFeedback.visibility = View.GONE
         rememberPosition()
         leaveWallPage()
         playlistDialog?.dismiss()
@@ -910,12 +923,14 @@ internal class TvActivity : Activity(), Renderer {
                 else SoapAction("Play", mapOf("Speed" to "1")))
             return
         }
-        if (player.playWhenReady && player.playbackState != Player.STATE_IDLE &&
-            player.playbackState != Player.STATE_ENDED) player.pause()
+        if (canPausePlayback()) player.pause()
         else action(AV, SoapAction("Play", mapOf("Speed" to "1")))
     }
 
-    private fun enableSwipeSeeking(surface: View) {
+    private fun canPausePlayback() = player.playWhenReady &&
+        player.playbackState != Player.STATE_IDLE && player.playbackState != Player.STATE_ENDED
+
+    private fun enablePlaybackGestures(surface: View) {
         val slop = ViewConfiguration.get(this).scaledTouchSlop
         val edgeMargin = 24f * resources.displayMetrics.density
         var startX = 0f
@@ -924,9 +939,31 @@ internal class TvActivity : Activity(), Renderer {
         var track: MediaItem? = null
         var horizontal = false
         var aborted = false
+        fun playbackSurface() = playerActive && !wallPage.active && !isWaiting() && imageState == null
+        var detectTaps = false
+        val taps = android.view.GestureDetector(this, object : android.view.GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(event: MotionEvent) = true
+
+            override fun onSingleTapConfirmed(event: MotionEvent): Boolean {
+                if (resumed && playbackSurface()) surface.performClick()
+                return true
+            }
+
+            override fun onDoubleTapEvent(event: MotionEvent): Boolean {
+                if (event.actionMasked == MotionEvent.ACTION_UP && !horizontal && !aborted && playbackSurface()) {
+                    togglePlayback()
+                    gestureFeedback.text = if (canPausePlayback()) "▶" else "Ⅱ"
+                    gestureFeedback.visibility = View.VISIBLE
+                    main.removeCallbacks(hideGestureFeedback)
+                    main.postDelayed(hideGestureFeedback, 500)
+                }
+                return true
+            }
+        }).apply { setIsLongpressEnabled(false) }
         surface.setOnTouchListener { view, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    detectTaps = playbackSurface()
                     startX = event.x
                     startY = event.y
                     horizontal = false
@@ -951,14 +988,15 @@ internal class TvActivity : Activity(), Renderer {
                         } else if (kotlin.math.abs(dy) > slop) aborted = true
                     }
                     if (event.actionMasked == MotionEvent.ACTION_UP && !aborted) {
-                        if (!horizontal) view.performClick()
-                        else if (track != null && playerActive && track === player.currentMediaItem &&
+                        if (!horizontal && !detectTaps) view.performClick()
+                        else if (horizontal && track != null && playerActive && track === player.currentMediaItem &&
                             view.width > 0 && player.isCurrentMediaItemSeekable) {
                             seekFromOsd(startSeconds + dx / view.width * minOf(duration(), 120.0))
                         }
                     }
                 }
             }
+            if (detectTaps) taps.onTouchEvent(event)
             true
         }
     }
@@ -1359,6 +1397,8 @@ internal class TvActivity : Activity(), Renderer {
             !player.playWhenReady -> tr(R.string.paused)
             else -> tr(R.string.playing)
         }
+        val playLabel = tr(if (canPausePlayback()) R.string.action_pause else R.string.action_play)
+        if (playButton.text != playLabel) playButton.text = playLabel
         val showPlaylist = !waiting && player.mediaItemCount > 0 &&
             (playlistLoaded || player.mediaItemCount > 1)
         val hasLast = history.contains("url")
