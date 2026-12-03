@@ -2,6 +2,7 @@ package io.jcz.predestination.exo
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.res.Configuration
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -19,6 +20,7 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.Toast
 import androidx.core.content.FileProvider
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -294,6 +296,7 @@ internal class TvActivity : Activity(), Renderer {
             addView(wallPage, FrameLayout.LayoutParams(-1, -1))
             addView(bufferingPanel, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
             addView(osd, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+            addView(rotationTools, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.RIGHT))
             addView(sleepCountdown, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
             gestureFeedback = TextView(this@TvActivity).apply {
                 textSize = 36f
@@ -305,9 +308,25 @@ internal class TvActivity : Activity(), Renderer {
             addView(gestureFeedback, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
             addView(endedCountdown, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
         })
-        osd.visibilityChanged = ::updateMusicInfoVisibility
+        osd.visibilityChanged = {
+            updateMusicInfoVisibility()
+            rotationTools.setOsdVisible(osd.visibility == View.VISIBLE)
+        }
+        rotationTools.setOsdVisible(osd.visibility == View.VISIBLE)
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        hideSystemBars(window)
+        val content = findViewById<View>(android.R.id.content)
+        ViewCompat.setOnApplyWindowInsetsListener(content) { view, insets ->
+            if (portrait) {
+                val safe = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+                view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
+                insets.inset(safe.left, safe.top, safe.right, safe.bottom)
+            } else {
+                view.setPadding(0, 0, 0, 0)
+                insets
+            }
+        }
+        updateSystemBars(window)
+        ViewCompat.requestApplyInsets(content)
     }
 
     private fun refreshLanguage() {
@@ -316,6 +335,7 @@ internal class TvActivity : Activity(), Renderer {
         if (language == displayedLanguage) return
         displayedLanguage = language
         osd.refreshLanguage()
+        rotationTools.refreshLanguage()
         // Refresh transient UI without recreating the player or WebView.
         val gainWasShowing = gainDialog?.isShowing == true
         val playlistWasShowing = playlistDialog?.isShowing == true
@@ -327,16 +347,31 @@ internal class TvActivity : Activity(), Renderer {
         CastService.refreshLanguage()
     }
 
-    private fun hideSystemBars(target: android.view.Window) {
+    private val portrait get() = resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        rotationTools.updateButton()
+        updateSystemBars(window)
+        localizedDialogs.filter { it.isShowing }.forEach { it.window?.let(::updateSystemBars) }
+        ViewCompat.requestApplyInsets(findViewById(android.R.id.content))
+    }
+
+    private fun updateSystemBars(target: android.view.Window) {
         WindowCompat.getInsetsController(target, target.decorView).apply {
-            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            hide(WindowInsetsCompat.Type.systemBars())
+            if (portrait) {
+                systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
+                show(WindowInsetsCompat.Type.systemBars())
+            } else {
+                systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                hide(WindowInsetsCompat.Type.systemBars())
+            }
         }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) hideSystemBars(window)
+        if (hasFocus) updateSystemBars(window)
     }
 
     override fun onStart() {
@@ -620,13 +655,17 @@ internal class TvActivity : Activity(), Renderer {
         super.onDestroy()
     }
 
+    private val rotationTools by lazy { RotationTools(this) }
+
     override fun onResume() {
         super.onResume()
         resumed = true
+        rotationTools.resume()
         if (!sleeping) restoreScreen()
     }
 
     override fun onPause() {
+        rotationTools.pause()
         resumed = false
         super.onPause()
     }
@@ -898,7 +937,7 @@ internal class TvActivity : Activity(), Renderer {
     @android.annotation.SuppressLint("GestureBackNavigation") // API 33+ callback is also registered below.
     private fun trackDialogBack(dialog: AlertDialog) {
         localizedDialogs.add(dialog)
-        dialog.window?.let(::hideSystemBars)
+        dialog.window?.let(::updateSystemBars)
         fun cancelFromBack() {
             if (dialog === exitDialog) handleBack() else dialog.cancel()
         }

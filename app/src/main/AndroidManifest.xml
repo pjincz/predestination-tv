@@ -18,7 +18,7 @@
         android:theme="@style/PlayerTheme">
         <activity android:name=".TvActivity" android:exported="true"
             android:configChanges="locale|layoutDirection|orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
-            android:screenOrientation="sensorLandscape" android:launchMode="singleTask">
+            android:screenOrientation="fullUser" android:launchMode="singleTask">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />

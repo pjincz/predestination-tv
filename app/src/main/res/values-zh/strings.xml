@@ -154,4 +154,5 @@
     <string name="osd_no_picker">此设备没有文件选择器</string>
     <string name="audio_book_mode">有声书模式</string>
     <string name="music_player_mode">音乐播放器模式</string>
+    <string name="rotate_screen">旋转屏幕</string>
 </resources>

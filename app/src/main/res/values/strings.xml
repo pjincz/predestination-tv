@@ -157,4 +157,5 @@
     <string name="osd_no_picker">File picker unavailable</string>
     <string name="audio_book_mode">Audio Book Mode</string>
     <string name="music_player_mode">Music Player Mode</string>
+    <string name="rotate_screen">Rotate screen</string>
 </resources>

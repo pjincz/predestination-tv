@@ -202,6 +202,9 @@ internal class MusicStage(context: Context, private val backgroundView: View, pr
 
     private var safeLeft = 0
     private var safeRight = 0
+    private var safeTop = 0
+    private var safeBottom = 0
+    private var stacked = false
     private var leftColumn = 0
     private val defaultMargin get() = dp(24)
     private fun contentMargin(cutout: Int) = maxOf(defaultMargin, cutout + dp(8))
@@ -209,9 +212,11 @@ internal class MusicStage(context: Context, private val backgroundView: View, pr
     init {
         androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets ->
             val cutout = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.displayCutout())
-            if (cutout.left != safeLeft || cutout.right != safeRight) {
+            if (cutout.left != safeLeft || cutout.right != safeRight || cutout.top != safeTop || cutout.bottom != safeBottom) {
                 safeLeft = cutout.left
                 safeRight = cutout.right
+                safeTop = cutout.top
+                safeBottom = cutout.bottom
                 requestLayout()
             }
             insets
@@ -226,19 +231,29 @@ internal class MusicStage(context: Context, private val backgroundView: View, pr
         val unspecified = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
         val contentWidth = (width - contentMargin(safeLeft) - contentMargin(safeRight)).coerceAtLeast(1)
         footer.measure(exact(width - 2 * defaultMargin), unspecified)
-        val bodyHeight = (height - footer.measuredHeight).coerceAtLeast(1)
+        stacked = split && height > width
+        val bodyHeight = (height - footer.measuredHeight - if (stacked) safeBottom else 0).coerceAtLeast(1)
         val top = dp(8)
         val gap = dp(6)
-        val columnsWidth = (contentWidth - dp(16)).coerceAtLeast(2)
-        leftColumn = if (audioBookMode) (columnsWidth * 0.35f).toInt().coerceAtLeast(1) else columnsWidth / 2
-        title.measure(exact(leftColumn + contentMargin(safeLeft) - defaultMargin), unspecified)
-        val side = minOf(leftColumn, bodyHeight - top - gap - title.measuredHeight).coerceAtLeast(1)
+        val side: Int
+        if (stacked) {
+            title.measure(exact(width - 2 * defaultMargin), unspecified)
+            val available = (bodyHeight - title.measuredHeight - safeTop - 2 * top - gap).coerceAtLeast(1)
+            side = minOf(contentWidth, (available * if (audioBookMode) 0.35f else 0.5f).toInt()).coerceAtLeast(1)
+            columnWidth = contentWidth
+            columnHeight = (available - side).coerceAtLeast(1)
+        } else {
+            val columnsWidth = (contentWidth - dp(16)).coerceAtLeast(2)
+            leftColumn = if (audioBookMode) (columnsWidth * 0.35f).toInt().coerceAtLeast(1) else columnsWidth / 2
+            title.measure(exact(leftColumn + contentMargin(safeLeft) - defaultMargin), unspecified)
+            side = minOf(leftColumn, bodyHeight - top - gap - title.measuredHeight).coerceAtLeast(1)
+            columnWidth = if (split) (contentWidth - leftColumn - dp(16)).coerceAtLeast(1) else width
+            columnHeight = if (split) (bodyHeight - 2 * top).coerceAtLeast(1) else height
+        }
         val artWidth = if (split) side else width
         val artHeight = if (split) side else height
         backgroundView.measure(exact(artWidth), exact(artHeight))
         artwork.measure(exact(artWidth), exact(artHeight))
-        columnWidth = if (split) (contentWidth - leftColumn - dp(16)).coerceAtLeast(1) else width
-        columnHeight = if (split) (bodyHeight - 2 * top).coerceAtLeast(1) else height
         sizeRows(columnHeight)
         lyricColumn.measure(exact(columnWidth), exact(columnHeight))
         lyricStatus.measure(exact(columnWidth), exact(columnHeight))
@@ -249,15 +264,15 @@ internal class MusicStage(context: Context, private val backgroundView: View, pr
             view.layout(x, y, x + view.measuredWidth, y + view.measuredHeight)
         }
         val start = contentMargin(safeLeft)
-        val footerTop = height - footer.measuredHeight
+        val footerTop = height - footer.measuredHeight - if (stacked) safeBottom else 0
         val titleTop = footerTop - title.measuredHeight
-        val coverTop = if (split) dp(8) + ((titleTop - dp(14) - artwork.measuredHeight) / 2).coerceAtLeast(0) else 0
-        val coverLeft = if (split) start + (leftColumn - artwork.measuredWidth) / 2 else 0
+        val coverTop = if (stacked) safeTop + dp(8) else if (split) dp(8) + ((titleTop - dp(14) - artwork.measuredHeight) / 2).coerceAtLeast(0) else 0
+        val coverLeft = if (stacked) start + (columnWidth - artwork.measuredWidth) / 2 else if (split) start + (leftColumn - artwork.measuredWidth) / 2 else 0
         place(backgroundView, coverLeft, coverTop)
         place(artwork, coverLeft, coverTop)
         place(title, defaultMargin, titleTop)
-        val textLeft = if (split) start + leftColumn + dp(16) else 0
-        val textTop = if (split) dp(8) else 0
+        val textLeft = if (stacked) start else if (split) start + leftColumn + dp(16) else 0
+        val textTop = if (stacked) coverTop + artwork.measuredHeight + dp(6) else if (split) dp(8) else 0
         place(lyricColumn, textLeft, textTop)
         place(lyricStatus, textLeft, textTop)
         place(footer, defaultMargin, footerTop)
