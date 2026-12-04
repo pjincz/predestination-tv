@@ -32,7 +32,7 @@ internal interface Renderer {
 /** Owned by the receiver service (or diagnostic screen); recreated when the LAN address changes. */
 internal class DlnaReceiver(
     private val address: Inet4Address, private val id: String,
-    private val name: String, private val renderer: Renderer, private val network: Network?, private val admin: AdminPage
+    private val renderer: Renderer, private val network: Network?, private val admin: AdminPage
 ) : AutoCloseable {
     private val timer = Executors.newSingleThreadScheduledExecutor()
     private val subscriptions = ConcurrentHashMap<String, Subscription>()
@@ -131,7 +131,7 @@ internal class DlnaReceiver(
 
     private fun description() = "<?xml version=\"1.0\"?>" +
         "<root xmlns=\"urn:schemas-upnp-org:device-1-0\"><specVersion><major>1</major><minor>0</minor>" +
-        "</specVersion><device><deviceType>$DEVICE</deviceType><friendlyName>${xml(name)}</friendlyName>" +
+        "</specVersion><device><deviceType>$DEVICE</deviceType><friendlyName>${xml(admin.receiverName)}</friendlyName>" +
         "<manufacturer>Predestination</manufacturer><modelName>ExoPlayer Android TV</modelName>" +
         "<UDN>$id</UDN><serviceList>" + services.entries.joinToString("") { (path, type) ->
             val short = type.split(':')[3]

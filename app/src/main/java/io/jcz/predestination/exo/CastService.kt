@@ -168,7 +168,7 @@ internal class CastService : Service(), Renderer {
                 prefs.edit().putString("uuid", it).apply()
             }
             val page = AdminPage(applicationContext)
-            receiver = DlnaReceiver(ip, id, "Predestination TV Exo · ${Build.MODEL}", this, lan.first, page)
+            receiver = DlnaReceiver(ip, id, this, lan.first, page)
             admin = page
             AppLog.record("TvExoReceiver", "Listening at ${receiver?.baseUrl}")
             address = ip.hostAddress

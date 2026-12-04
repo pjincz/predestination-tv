@@ -2,6 +2,7 @@ package io.jcz.predestination.exo
 
 import android.app.ActivityManager
 import android.content.Context
+import android.content.SharedPreferences
 import android.os.Build
 import android.os.SystemClock
 import java.security.MessageDigest
@@ -13,6 +14,20 @@ private const val APPROVAL_COOKIE = "exo_admin_approval"
 private const val SESSION_SECONDS = 8 * 60 * 60
 private const val APPROVAL_SECONDS = 120
 
+private const val RECEIVER_PREFIX = "Predestination TV Exo · "
+
+private data class ReceiverName(val name: String, val showPrefix: Boolean) {
+    val displayName get() = if (showPrefix) RECEIVER_PREFIX + name else name
+}
+
+private fun SharedPreferences.readReceiverName() = ReceiverName(
+    getString("receiverBaseName", null) ?: Build.MODEL,
+    getBoolean("showReceiverPrefix", true)
+)
+
+internal fun Context.receiverName(): String =
+    getSharedPreferences("admin", Context.MODE_PRIVATE).readReceiverName().displayName
+
 internal class AdminPage(private val context: Context) {
     private val preferences = context.getSharedPreferences("admin", Context.MODE_PRIVATE)
     private val update = ApkUpdate(context)
@@ -21,6 +36,7 @@ internal class AdminPage(private val context: Context) {
     private val languageSettings = LanguageSettings(context)
     private val activityManager = context.getSystemService(ActivityManager::class.java)
     private val appVersion = context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
+    val receiverName get() = context.receiverName()
     internal data class Approval(val id: String, val code: String, val peer: String)
     private data class Pending(val approval: Approval, val expires: Long, var approved: Boolean? = null, var sessionSeconds: Int = SESSION_SECONDS)
 
@@ -138,7 +154,8 @@ internal class AdminPage(private val context: Context) {
                     .replace("{{width}}", width.toString()).replace("{{height}}", height.toString())
                     .replace("{{hz}}", mode.refreshRate.toString())
                     .replace("{{limit}}", preferences.getInt("captureHeight", 720).toString())
-                    .replace("{{lang}}", languageSettings.language()),
+                    .replace("{{lang}}", languageSettings.language())
+                    .replace("{{receiverName}}", xml(context.receiverName())),
                     headers = response.headers + ("Content-Security-Policy" to
                         "default-src 'self'; media-src 'self' blob:; connect-src 'self' ${if (request.secure) "wss" else "ws"}://${request.headers["host"]?.substringBefore(':')}:$webPort; frame-ancestors 'none'; form-action 'self'"))
             }
@@ -217,6 +234,15 @@ internal class AdminPage(private val context: Context) {
             if (selection !in setOf("system", "en", "zh"))
                 return page(400, context.tr(R.string.invalid_settings))
             if (!languageSettings.save(checkNotNull(selection)))
+                return page(503, context.tr(R.string.save_error))
+            return HttpResponse(303, headers = mapOf("Location" to "/settings", "Cache-Control" to "no-store"))
+        }
+        if (fields["settings"] == "receiverName") {
+            val name = fields["receiverName"]?.trim()
+            if (name == null || name.length > 64 || name.any { it.isISOControl() || it == '￾' || it == '￿' })
+                return page(400, context.tr(R.string.invalid_settings))
+            if (!preferences.edit().putString("receiverBaseName", name.ifEmpty { null })
+                    .putBoolean("showReceiverPrefix", fields["showReceiverPrefix"] == "on").commit())
                 return page(503, context.tr(R.string.save_error))
             return HttpResponse(303, headers = mapOf("Location" to "/settings", "Cache-Control" to "no-store"))
         }
@@ -337,8 +363,25 @@ internal class AdminPage(private val context: Context) {
         """.trimIndent()
     }
 
+    private fun receiverNameForm(): String {
+        val config = preferences.readReceiverName()
+        return """
+            <form action="/settings" method="post">
+                <input type="hidden" name="settings" value="receiverName">
+                <label>${xml(context.tr(R.string.receiver_name))}
+                    <input name="receiverName" maxlength="64" value="${xml(config.name)}"
+                        placeholder="${xml(Build.MODEL)}">
+                </label>
+                <p><label><input type="checkbox" name="showReceiverPrefix"${if (config.showPrefix) " checked" else ""}>
+                    ${xml(context.tr(R.string.show_receiver_prefix))}</label></p>
+                <button type="submit">${xml(context.tr(R.string.capture_save))}</button>
+            </form>
+        """.trimIndent()
+    }
+
     private fun dashboard() = page(200, context.tr(R.string.admin_title), """
         <p><a href="/">${xml(context.tr(R.string.web_playback_title))}</a></p>
+            ${receiverNameForm()}
             ${languageForm()}
             ${deviceInfo()}
             ${captureForm()}

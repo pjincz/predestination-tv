@@ -1536,7 +1536,7 @@ internal class TvActivity : Activity(), Renderer {
         updateLyrics()
         if (!waiting) return
         val error = (imageError ?: playlistError)?.let { tr(it) } ?: player.playerError?.errorCodeName
-        status.text = listOfNotNull("Predestination TV Exo · ${android.os.Build.MODEL}",
+        status.text = listOfNotNull(receiverName(),
             CastService.status(this), error?.let { tr(R.string.playback_error, it) }).joinToString("\n")
     }
 

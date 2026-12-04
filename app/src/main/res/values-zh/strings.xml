@@ -161,4 +161,6 @@
     <string name="capture_save">保存</string>
     <string name="display_modes">显示模式</string>
     <string name="approval_busy_retry">正在等待其他请求完成或过期，本页会自动重试。</string>
+    <string name="receiver_name">投屏设备名称</string>
+    <string name="show_receiver_prefix">显示「Predestination TV Exo」前缀</string>
 </resources>
