@@ -65,6 +65,7 @@ tasks.configureEach {
 }
 
 dependencies {
+    implementation 'org.java-websocket:Java-WebSocket:1.6.0'
     implementation 'androidx.core:core:1.16.0'
     def media3 = '1.10.0'
     implementation "androidx.media3:media3-exoplayer:$media3"

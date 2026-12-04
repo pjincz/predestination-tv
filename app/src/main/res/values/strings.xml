@@ -124,7 +124,7 @@
     <string name="notification_title">"Predestination TV Exo · Cast receiver"</string>
     <string name="notification_text">"Receives casting while the app is open"</string>
     <string name="waiting_lan">"Waiting for Wi-Fi or Ethernet"</string>
-    <string name="waiting_cast">"Ready to cast · %1$s\nAdministration · %2$s/admin"</string>
+    <string name="waiting_cast">"Ready to cast · %1$s\nPlayback · %2$s/"</string>
     <string name="network_denied">"LAN access denied. Check VPN routing or network restrictions."</string>
     <string name="receiver_error">"Cast receiver failed to start (%1$s). Retrying shortly."</string>
     <string name="waiting_network">"Waiting for network"</string>
@@ -158,4 +158,5 @@
     <string name="audio_book_mode">Audio Book Mode</string>
     <string name="music_player_mode">Music Player Mode</string>
     <string name="rotate_screen">Rotate screen</string>
+    <string name="web_playback_title">Playback</string>
 </resources>

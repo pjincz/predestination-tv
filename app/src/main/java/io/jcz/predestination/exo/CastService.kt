@@ -211,6 +211,10 @@ internal class CastService : Service(), Renderer {
         router.action(service, action)
     }
 
+    override fun playbackTitle() = onMain { router.playbackTitle() }
+
+    override fun stopIfCurrent(uri: String) = onMain { router.stopIfCurrent(uri) }
+
     override fun event(service: String) = onMain { router.event(service) }
 
     override fun onDestroy() {

@@ -2,7 +2,6 @@ package io.jcz.predestination.exo
 
 import android.content.Context
 import androidx.media3.exoplayer.MediaExtractorCompat
-import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.extractor.mp4.Mp4Extractor
 import androidx.media3.extractor.ExtractorsFactory
 import android.media.MediaFormat
@@ -13,7 +12,7 @@ internal object TimedTextLyrics {
     fun read(context: Context, uri: Uri, ordinal: Int): EmbeddedLyrics {
         val extractor = MediaExtractorCompat(
             ExtractorsFactory { arrayOf(Mp4Extractor(Mp4Extractor.FLAG_EMIT_RAW_SUBTITLE_DATA)) },
-            DefaultDataSource.Factory(context)
+            BrowserMedia.factory(context)
         )
         try {
             extractor.setDataSource(uri, 0L)

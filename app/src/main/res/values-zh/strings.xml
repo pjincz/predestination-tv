@@ -121,7 +121,7 @@
     <string name="notification_title">"Predestination TV Exo · 投屏接收"</string>
     <string name="notification_text">"在应用打开期间接收投屏"</string>
     <string name="waiting_lan">"等待 Wi-Fi 或有线网络"</string>
-    <string name="waiting_cast">"等待投屏 · %1$s\n管理员页面 · %2$s/admin"</string>
+    <string name="waiting_cast">"等待投屏 · %1$s\n播放控制 · %2$s/"</string>
     <string name="network_denied">"系统拒绝局域网访问，请检查 VPN 分应用代理或网络限制"</string>
     <string name="receiver_error">"投屏接收启动失败（%1$s），稍后重试"</string>
     <string name="waiting_network">"等待网络"</string>
@@ -155,4 +155,5 @@
     <string name="audio_book_mode">有声书模式</string>
     <string name="music_player_mode">音乐播放器模式</string>
     <string name="rotate_screen">旋转屏幕</string>
+    <string name="web_playback_title">播放控制</string>
 </resources>

@@ -88,30 +88,52 @@ internal class AdminPage(private val context: Context) {
     }
 
     @Synchronized
-    fun handle(request: HttpRequest, baseUrl: String): HttpResponse {
+    fun handle(request: HttpRequest, baseUrl: String, webPort: Int = 0): HttpResponse {
         if (request.headers["host"] != baseUrl.removePrefix("http://")) return page(403, context.tr(R.string.invalid_address))
         if (blocked(request)) return page(403, context.tr(R.string.admin_access_denied)).withCookie(APPROVAL_COOKIE, "", 0)
-        if (request.path == "/admin" && request.method == "POST") return saveSettings(request, baseUrl)
+        if (request.path == "/settings" && request.method == "POST") return saveSettings(request, baseUrl)
         if (request.method != "GET") return page(405, context.tr(R.string.method_unsupported))
         if (request.headers["sec-fetch-site"] == "cross-site") return page(403, context.tr(R.string.open_admin_directly))
         val now = SystemClock.elapsedRealtime()
-        if (request.path == "/admin/logs") {
-            if (!authenticated(request)) return page(403, context.tr(R.string.authorize_first))
-            return HttpResponse(body = AppLog.read(), headers = mapOf(
-                "Content-Type" to "text/plain; charset=utf-8",
-                "Cache-Control" to "no-store",
-                "X-Content-Type-Options" to "nosniff",
-                "Content-Security-Policy" to "default-src 'none'; frame-ancestors 'none'"
-            ))
+        if (request.path == "/admin" || request.path == "/admin/logs") {
+            val target = if (request.path == "/admin") "/settings" else "/logs"
+            val redirect = HttpResponse(303, headers = mapOf("Location" to target, "Cache-Control" to "no-store"))
+            val previous = cookie(request, SESSION_COOKIE)
+            return if (previous != null && authenticated(request))
+                redirect.withCookie(SESSION_COOKIE, previous, ((preferences.getLong("session:${sessionDigest(previous)}", 0L)
+                    - System.currentTimeMillis()) / 1000).toInt())
+            else redirect
         }
-        if (authenticated(request)) return dashboard()
+        if (request.path == "/web/player.js" || request.path == "/web/player.css") {
+            val type = if (request.path.endsWith(".js")) "text/javascript" else "text/css"
+            return asset(request.path.drop(1), type)
+        }
+        fun authorizedPage(): HttpResponse {
+            if (request.path == "/logs") {
+                return HttpResponse(body = AppLog.read(), headers = mapOf(
+                    "Content-Type" to "text/plain; charset=utf-8",
+                    "Cache-Control" to "no-store",
+                    "X-Content-Type-Options" to "nosniff",
+                    "Content-Security-Policy" to "default-src 'none'; frame-ancestors 'none'"
+                ))
+            }
+            if (request.path == "/") {
+                val response = asset("web/index.html", "text/html")
+                return response.copy(body = response.body.replace("{{port}}", webPort.toString())
+                    .replace("{{lang}}", languageSettings.language()),
+                    headers = response.headers + ("Content-Security-Policy" to
+                        "default-src 'self'; connect-src ws://${request.headers["host"]?.substringBefore(':')}:$webPort; frame-ancestors 'none'; form-action 'self'"))
+            }
+            return dashboard()
+        }
+        if (authenticated(request)) return authorizedPage()
 
         val claim = cookie(request, APPROVAL_COOKIE)
         val current = pending
         if (claim != null) {
             if (current == null || current.approval.id != claim || current.expires <= now ||
                 current.approved == false) {
-                return page(403, context.tr(R.string.approval_expired), """<p><a href="/admin">${xml(context.tr(R.string.request_approval_again))}</a></p>""").withCookie(APPROVAL_COOKIE, "", 0)
+                return page(403, context.tr(R.string.approval_expired), """<p><a href="/settings">${xml(context.tr(R.string.request_approval_again))}</a></p>""").withCookie(APPROVAL_COOKIE, "", 0)
             }
             if (current.approved == true) {
                 val session = token()
@@ -119,7 +141,7 @@ internal class AdminPage(private val context: Context) {
                     return page(503, context.tr(R.string.approval_save_error))
                 }
                 pending = null
-                return dashboard().withCookie(SESSION_COOKIE, session, current.sessionSeconds)
+                return authorizedPage().withCookie(SESSION_COOKIE, session, current.sessionSeconds)
             }
             return waiting(current.approval)
         }
@@ -143,13 +165,20 @@ internal class AdminPage(private val context: Context) {
             .commit()
     }
 
+    @Synchronized fun mayControl(request: HttpRequest) = !blocked(request) && authenticated(request)
+
+    private fun asset(path: String, type: String) = HttpResponse(
+        body = context.assets.open(path).bufferedReader().use { it.readText() },
+        headers = mapOf("Content-Type" to "$type; charset=utf-8", "Cache-Control" to "no-store",
+            "X-Content-Type-Options" to "nosniff"))
+
     private fun waiting(approval: Approval) = page(200, context.tr(R.string.waiting_approval), """
         <p>${xml(context.tr(R.string.check_pairing_code))}<strong>${approval.code}</strong>${xml(context.tr(R.string.confirm_pairing_code))}</p>
         <script>setTimeout(() => location.reload(), 1500);</script>
     """)
 
     private fun HttpResponse.withCookie(name: String, value: String, seconds: Int) =
-        copy(headers = headers + ("Set-Cookie" to "$name=$value; Path=/admin; HttpOnly; SameSite=Strict; Max-Age=$seconds"))
+        copy(headers = headers + ("Set-Cookie" to "$name=$value; Path=/; HttpOnly; SameSite=Strict; Max-Age=$seconds"))
 
     private fun saveSettings(request: HttpRequest, baseUrl: String): HttpResponse {
         if (request.headers["origin"] != baseUrl || !authenticated(request))
@@ -168,7 +197,7 @@ internal class AdminPage(private val context: Context) {
                 return page(400, context.tr(R.string.invalid_settings))
             if (!languageSettings.save(checkNotNull(selection)))
                 return page(503, context.tr(R.string.save_error))
-            return HttpResponse(303, headers = mapOf("Location" to "/admin", "Cache-Control" to "no-store"))
+            return HttpResponse(303, headers = mapOf("Location" to "/settings", "Cache-Control" to "no-store"))
         }
         if (fields["settings"] == "wall") {
             val config = runCatching {
@@ -176,7 +205,7 @@ internal class AdminPage(private val context: Context) {
                     fields["refreshSeconds"].orEmpty())
             }.getOrElse { return page(400, context.tr(R.string.invalid_wall_settings)) }
             if (!wallSettings.save(config)) return page(503, context.tr(R.string.save_error))
-            return HttpResponse(303, headers = mapOf("Location" to "/admin", "Cache-Control" to "no-store"))
+            return HttpResponse(303, headers = mapOf("Location" to "/settings", "Cache-Control" to "no-store"))
         }
         val memory = fields["memoryMiB"]?.toIntOrNull()
         val seconds = fields["seconds"]?.toIntOrNull()
@@ -184,7 +213,7 @@ internal class AdminPage(private val context: Context) {
             seconds == null || seconds !in BufferSettings.durationRange)
             return page(400, context.tr(R.string.buffer_out_of_range))
         if (!bufferSettings.save(BufferSettings.Limits(memory, seconds))) return page(503, context.tr(R.string.save_error))
-        return HttpResponse(303, headers = mapOf("Location" to "/admin", "Cache-Control" to "no-store"))
+        return HttpResponse(303, headers = mapOf("Location" to "/settings", "Cache-Control" to "no-store"))
     }
 
     private fun bufferForm(): String {
@@ -193,7 +222,7 @@ internal class AdminPage(private val context: Context) {
         val duration = BufferSettings.durationRange
         return """
             <h2>${xml(context.tr(R.string.buffer_heading))}</h2>
-            <form action="/admin" method="post">
+            <form action="/settings" method="post">
                 <p><label>${xml(context.tr(R.string.buffer_memory))} <input name="memoryMiB" type="number" required
                     min="${memory.first}" max="${memory.last}" value="${limits.memoryMiB}"> MiB</label></p>
                 <p><label>${xml(context.tr(R.string.buffer_duration))} <input name="seconds" type="number" required
@@ -226,7 +255,7 @@ internal class AdminPage(private val context: Context) {
         val config = wallSettings.read()
         return """
             <h2>Wall Page</h2>
-            <form action="/admin" method="post">
+            <form action="/settings" method="post">
                 <input type="hidden" name="settings" value="wall">
                 <p><label>URL <input name="url" type="url" maxlength="4096"
                     value="${xml(config.url)}" placeholder="https://example.com"></label></p>
@@ -249,7 +278,7 @@ internal class AdminPage(private val context: Context) {
         }
         return """
             <h2>${xml(context.tr(R.string.language))}</h2>
-            <form action="/admin" method="post">
+            <form action="/settings" method="post">
                 <input type="hidden" name="settings" value="language">
                 <label>${xml(context.tr(R.string.language))} <select name="language">$options</select></label>
                 <button type="submit">${xml(context.tr(R.string.save_language))}</button>
@@ -259,11 +288,12 @@ internal class AdminPage(private val context: Context) {
     }
 
     private fun dashboard() = page(200, context.tr(R.string.admin_title), """
+        <p><a href="/">${xml(context.tr(R.string.web_playback_title))}</a></p>
             ${languageForm()}
             ${deviceInfo()}
             ${wallForm()}
             ${bufferForm()}
-            <p><a href="/admin/logs" target="_blank" rel="noopener">${xml(context.tr(R.string.view_logs))}</a></p>
+            <p><a href="/logs" target="_blank" rel="noopener">${xml(context.tr(R.string.view_logs))}</a></p>
             <h2>${xml(context.tr(R.string.upload_update))}</h2>
             <input id="apk" type="file" accept=".apk">
             <button id="upload" type="button">${xml(context.tr(R.string.upload))}</button>
@@ -276,7 +306,7 @@ internal class AdminPage(private val context: Context) {
                     this.disabled = true;
                     status.textContent = ${org.json.JSONObject.quote(context.tr(R.string.uploading))};
                     try {
-                        const response = await fetch("/admin/update", {
+                        const response = await fetch("/settings/update", {
                             method: "POST",
                             headers: {"Content-Type": "application/vnd.android.package-archive"},
                             body: file

@@ -14,6 +14,8 @@ internal class ReceiverRouter(private val openPlayer: () -> Unit) : Renderer {
     private var volume: String? = null
     private var mute: String? = null
 
+    override fun playbackTitle() = player?.playbackTitle().orEmpty()
+
     fun attach(target: Renderer) {
         if (player === target) return
         player = target

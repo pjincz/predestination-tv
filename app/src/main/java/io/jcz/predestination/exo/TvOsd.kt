@@ -297,6 +297,7 @@ internal class TvOsd(context: Context) : LinearLayout(context) {
 
     companion object {
         fun displayTitle(rawTitle: String?, mediaUrl: String, castTitle: String? = null, fallback: String = "Cast media"): String {
+            BrowserMedia.fileName(mediaUrl)?.let { return it }
             if (!castTitle.isNullOrBlank()) {
                 val clean = displayTitle(castTitle, mediaUrl, fallback = fallback)
                 if (clean != displaySource(mediaUrl) && clean != fallback) return clean

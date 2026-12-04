@@ -83,6 +83,7 @@ internal class TvActivity : Activity(), Renderer {
     private val history by lazy { getSharedPreferences("last_media", MODE_PRIVATE) }
 
     private fun remember(url: String, position: Long, image: Boolean = false) {
+        if (Uri.parse(url).host == BrowserMedia.HOST) return
         if (history.getString("url", null) == url && history.getLong("position", 0) == position &&
             history.getBoolean("image", false) == image) return
         history.edit().putString("url", url).putLong("position", position)
@@ -417,7 +418,7 @@ internal class TvActivity : Activity(), Renderer {
         loadControl = RebufferLoadControl(BufferSettings(applicationContext))
         player = ExoPlayer.Builder(this).setRenderersFactory(subtitleRenderers)
             .setWakeMode(C.WAKE_MODE_LOCAL)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(this).setSubtitleParserFactory(subtitleParsers))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(BrowserMedia.factory(this)).setSubtitleParserFactory(subtitleParsers))
             .setLoadControl(loadControl).build().apply {
             setAudioAttributes(AudioAttributes.DEFAULT, true)
             addAnalyticsListener(object : AnalyticsListener {
@@ -562,13 +563,13 @@ internal class TvActivity : Activity(), Renderer {
         }
     }
 
+    override fun playbackTitle() = TvOsd.displayTitle(player.mediaMetadata.title?.toString(), currentTrackUri(),
+        if (player.mediaItemCount <= 1) castTitle else null, tr(R.string.cast_media))
+
     internal fun syncMediaSession() {
         val activePlayer = player.takeIf { playerActive &&
             (it.playbackState == Player.STATE_BUFFERING || it.playbackState == Player.STATE_READY) }
-        CastService.syncMedia(activePlayer, ::stopPlayback) {
-            TvOsd.displayTitle(player.mediaMetadata.title?.toString(), currentTrackUri(),
-                if (player.mediaItemCount <= 1) castTitle else null, tr(R.string.cast_media)).toString()
-        }
+        CastService.syncMedia(activePlayer, ::stopPlayback, ::playbackTitle)
     }
 
     private fun pauseHiddenVideo() {
@@ -1422,8 +1423,7 @@ internal class TvActivity : Activity(), Renderer {
         musicBackground.visibility = if (showRecord) View.VISIBLE else View.GONE
         musicBackground.setPlaying(showRecord && player.isPlaying)
         status.visibility = if (waiting) View.VISIBLE else View.GONE
-        osd.title.text = TvOsd.displayTitle(player.mediaMetadata.title?.toString(), currentTrackUri(),
-            if (player.mediaItemCount <= 1) castTitle else null, tr(R.string.cast_media))
+        osd.title.text = playbackTitle()
         osd.source.text = TvOsd.displaySource(currentTrackUri())
         osd.source.visibility = if (uri.isEmpty()) View.GONE else View.VISIBLE
         osd.playbackState.text = when {

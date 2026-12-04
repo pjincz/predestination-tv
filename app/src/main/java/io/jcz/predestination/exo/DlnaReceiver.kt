@@ -17,7 +17,13 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 internal interface Renderer {
+    fun playbackTitle(): String = ""
     fun action(service: String, action: SoapAction): Map<String, String>
+    fun stopIfCurrent(uri: String) {
+        val args = mapOf("InstanceID" to "0")
+        if (action(AV, SoapAction("GetMediaInfo", args))["CurrentURI"] == uri)
+            action(AV, SoapAction("Stop", args))
+    }
     fun event(service: String): Map<String, String>
 }
 
@@ -45,6 +51,7 @@ internal class DlnaReceiver(
             } catch (error: Exception) { socket.close(); throw error }
         }
     } catch (error: Exception) { http.close(); timer.shutdownNow(); throw error }
+    private val web = WebPlayback(address, baseUrl, admin, renderer).apply { start() }
     private val targets = listOf("upnp:rootdevice", id, DEVICE, AV, RC, CM)
     private val location = "http://${address.hostAddress}:${http.port}/description.xml"
     val baseUrl get() = "http://${address.hostAddress}:${http.port}"
@@ -122,12 +129,13 @@ internal class DlnaReceiver(
             "<service><serviceType>$type</serviceType><serviceId>urn:upnp-org:serviceId:$short</serviceId>" +
                 "<SCPDURL>/$path/scpd.xml</SCPDURL><controlURL>/$path/control</controlURL>" +
                 "<eventSubURL>/$path/event</eventSubURL></service>"
-        } + "</serviceList></device></root>"
+        } + "</serviceList><presentationURL>/</presentationURL></device></root>"
 
     private fun request(request: HttpRequest): HttpResponse {
         Log.d("TvCast", "${request.peer.hostAddress} ${request.method} ${request.path.substringBefore('?')}")
         if (closed) return HttpResponse(503)
-        if (request.path == "/admin" || request.path == "/admin/logs") return admin.handle(request, baseUrl)
+        if (request.path in setOf("/", "/settings", "/logs", "/admin", "/admin/logs", "/web/player.js", "/web/player.css"))
+            return admin.handle(request, baseUrl, web.port)
         if (request.method == "GET" && request.path == "/description.xml")
             return HttpResponse(body = description())
         val parts = request.path.trim('/').split('/')
@@ -270,6 +278,7 @@ internal class DlnaReceiver(
     override fun close() {
         closed = true
         runCatching { announce("ssdp:byebye") }
+        web.shutdown()
         ssdp.close()
         http.close()
         subscriptions.clear()

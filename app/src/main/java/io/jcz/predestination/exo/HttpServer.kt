@@ -70,7 +70,7 @@ internal class HttpServer(
                             require("transfer-encoding" !in headers)
                             phase = "body"
                             val size = headers["content-length"]?.toInt() ?: 0
-                            if (start[1] == "/admin/update" && upload != null) {
+                            if (start[1] in setOf("/admin/update", "/settings/update") && upload != null) {
                                 val request = HttpRequest(start[0], start[1], headers, byteArrayOf(), client.inetAddress)
                                 write(client, upload(request, input, size))
                                 return@execute

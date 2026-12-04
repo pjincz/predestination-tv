@@ -21,7 +21,9 @@ When idle, it can display a web dashboard or turn off the screen on supported TV
 
 ### Admin Interface
 
-Visit `/admin` at the address shown on the waiting screen to:
+Open the address on the waiting screen to control playback, play a media URL, or select an audio or video file from your browser. Keep the tab open while playing a local file. The player requests file ranges as needed, including after a seek.
+
+Open `/settings` to:
 
 - View basic device information, available storage, and runtime logs.
 - Choose the interface language.
@@ -36,7 +38,7 @@ Wall Page displays web dashboards, clocks, or other information pages while the 
 
 1. Install and open **Predestination TV Exo** on the receiving device.
 2. Connect the sending device to the same local network and select the receiver in an app that supports DLNA / UPnP.
-3. To configure the receiver, open the `/admin` address shown on its waiting screen in a browser and approve access on the receiving device.
+3. To configure the receiver, open the settings link on the playback page in a browser and approve access on the receiving device.
 
 ## Building and Checking
 

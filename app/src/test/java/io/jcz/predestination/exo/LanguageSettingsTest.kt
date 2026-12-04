@@ -70,7 +70,7 @@ class LanguageSettingsTest {
         val base = "http://127.0.0.1:7777"
         val page = AdminPage(context)
         fun request(method: String = "GET", cookie: String = "", body: String = "", origin: String = base) =
-            HttpRequest(method, "/admin", mapOf("host" to "127.0.0.1:7777", "cookie" to cookie,
+            HttpRequest(method, "/settings", mapOf("host" to "127.0.0.1:7777", "cookie" to cookie,
                 "origin" to origin, "content-type" to "application/x-www-form-urlencoded"),
                 body.toByteArray(), InetAddress.getLoopbackAddress())
         assertEquals(403, page.handle(request("POST", body = "settings=language&language=zh"), base).status)
