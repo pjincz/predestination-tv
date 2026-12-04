@@ -128,8 +128,16 @@ internal class AdminPage(private val context: Context) {
                 ))
             }
             if (request.path == "/") {
+                val display = captureDisplay()
+                val mode = display.mode
+                val sideways = display.rotation in setOf(android.view.Surface.ROTATION_90, android.view.Surface.ROTATION_270)
+                val width = if (sideways) mode.physicalHeight else mode.physicalWidth
+                val height = if (sideways) mode.physicalWidth else mode.physicalHeight
                 val response = asset("web/index.html", "text/html")
                 return response.copy(body = response.body.replace("{{port}}", webPort.toString())
+                    .replace("{{width}}", width.toString()).replace("{{height}}", height.toString())
+                    .replace("{{hz}}", mode.refreshRate.toString())
+                    .replace("{{limit}}", preferences.getInt("captureHeight", 720).toString())
                     .replace("{{lang}}", languageSettings.language()),
                     headers = response.headers + ("Content-Security-Policy" to
                         "default-src 'self'; media-src 'self' blob:; connect-src 'self' ${if (request.secure) "wss" else "ws"}://${request.headers["host"]?.substringBefore(':')}:$webPort; frame-ancestors 'none'; form-action 'self'"))
@@ -156,7 +164,10 @@ internal class AdminPage(private val context: Context) {
             return waiting(current.approval)
         }
         if (current != null && current.expires > now && current.approved != false)
-            return page(409, context.tr(R.string.approval_busy))
+            return page(409, context.tr(R.string.approval_busy), """
+                <p>${xml(context.tr(R.string.approval_busy_retry))}</p>
+                <script>setTimeout(() => location.reload(), 3000);</script>
+            """)
 
         val approval = Approval(token(), (1000 + random.nextInt(9000)).toString(),
             request.peer.hostAddress.orEmpty())
@@ -209,6 +220,14 @@ internal class AdminPage(private val context: Context) {
                 return page(503, context.tr(R.string.save_error))
             return HttpResponse(303, headers = mapOf("Location" to "/settings", "Cache-Control" to "no-store"))
         }
+        if (fields["settings"] == "capture") {
+            val height = fields["height"]?.toIntOrNull()
+            if (height == null || height !in setOf(480, 720, 1080, 1440, 2160))
+                return page(400, context.tr(R.string.invalid_settings))
+            if (!preferences.edit().putInt("captureHeight", height).commit())
+                return page(503, context.tr(R.string.save_error))
+            return HttpResponse(303, headers = mapOf("Location" to "/settings", "Cache-Control" to "no-store"))
+        }
         if (fields["settings"] == "wall") {
             val config = runCatching {
                 WallSettings.parse(fields["url"].orEmpty(), fields["zoom"].orEmpty(),
@@ -224,6 +243,24 @@ internal class AdminPage(private val context: Context) {
             return page(400, context.tr(R.string.buffer_out_of_range))
         if (!bufferSettings.save(BufferSettings.Limits(memory, seconds))) return page(503, context.tr(R.string.save_error))
         return HttpResponse(303, headers = mapOf("Location" to "/settings", "Cache-Control" to "no-store"))
+    }
+
+    @Suppress("DEPRECATION")
+    private fun captureDisplay(): android.view.Display =
+        context.getSystemService(android.hardware.display.DisplayManager::class.java)
+            .getDisplay(android.view.Display.DEFAULT_DISPLAY)
+
+    private fun captureForm(): String {
+        val selected = preferences.getInt("captureHeight", 720)
+        val choices = listOf(480, 720, 1080, 1440, 2160).joinToString("") {
+            """<option value="$it"${if (it == selected) " selected" else ""}>${it}p</option>"""
+        }
+        return """
+            <h2>${xml(context.tr(R.string.capture_default))}</h2>
+            <form action="/settings" method="post"><input type="hidden" name="settings" value="capture">
+            <select name="height" aria-label="${xml(context.tr(R.string.capture_default))}">$choices</select>
+            <button type="submit">${xml(context.tr(R.string.capture_save))}</button></form>
+        """.trimIndent()
     }
 
     private fun bufferForm(): String {
@@ -249,6 +286,9 @@ internal class AdminPage(private val context: Context) {
             context.tr(R.string.manufacturer) to Build.MANUFACTURER,
             context.tr(R.string.model) to Build.MODEL,
             "Android" to "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
+            context.tr(R.string.display_modes) to captureDisplay().supportedModes.joinToString(", ") {
+                "${it.physicalWidth}×${it.physicalHeight} @ ${it.refreshRate} Hz"
+            },
             context.tr(R.string.supported_abis) to Build.SUPPORTED_ABIS.joinToString(", "),
             context.tr(R.string.system_memory) to "${memory.totalMem / (1024 * 1024)} MiB",
             context.tr(R.string.available_memory) to "${memory.availMem / (1024 * 1024)} MiB",
@@ -301,6 +341,7 @@ internal class AdminPage(private val context: Context) {
         <p><a href="/">${xml(context.tr(R.string.web_playback_title))}</a></p>
             ${languageForm()}
             ${deviceInfo()}
+            ${captureForm()}
             ${wallForm()}
             ${bufferForm()}
             <p><a href="/logs" target="_blank" rel="noopener">${xml(context.tr(R.string.view_logs))}</a></p>

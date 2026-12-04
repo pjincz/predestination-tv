@@ -12,3 +12,9 @@ form{margin-bottom:1.5rem}#file{max-width:100%}#hint{font-size:.9rem}#error{colo
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 
 #preview{width:100%;max-height:45vh;background:#000;margin-top:1rem}
+
+.sources{display:grid;grid-template-columns:repeat(auto-fit,minmax(8rem,1fr));gap:.75rem}
+dialog{color:inherit;background:#242424;border:1px solid #555;border-radius:1rem;width:min(32rem,92vw);padding:1.5rem}
+dialog::backdrop{background:#000a}dialog h2{margin:0 0 1rem}dialog form{margin:0}
+dialog input[type=url]{width:100%}dialog .actions{justify-content:flex-end;flex-wrap:wrap}
+dialog button:last-child{background:#d4abf5;color:#21162b}

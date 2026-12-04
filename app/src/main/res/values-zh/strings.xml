@@ -157,4 +157,8 @@
     <string name="rotate_screen">旋转屏幕</string>
     <string name="web_playback_title">播放控制</string>
     <string name="live_mode">实时模式</string>
+    <string name="capture_default">实时投屏默认发送分辨率</string>
+    <string name="capture_save">保存</string>
+    <string name="display_modes">显示模式</string>
+    <string name="approval_busy_retry">正在等待其他请求完成或过期，本页会自动重试。</string>
 </resources>

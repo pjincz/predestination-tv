@@ -3,9 +3,13 @@
 const el = id => document.getElementById(id);
 const zh = document.documentElement.lang === 'zh';
 const labels = {
-  cameraMic : ['Use microphone with camera', '\u6444\u50cf\u5934\u4f7f\u7528\u9ea6\u514b\u98ce'],
-  screenAudio : ['Share screen audio', '\u5171\u4eab\u5c4f\u5e55\u58f0\u97f3'],
-  screenScale : ['Screen share scale', '\u5c4f\u5e55\u5171\u4eab\u7f29\u653e'],
+  playFile: ['Play file', '播放文件'],
+  cancel: ['Cancel', '取消'],
+  close: ['Close', '关闭'],
+  cast: ['Start casting', '确认投屏'],
+  screenScale: ['Maximum sending resolution', '最高发送分辨率'],
+  sendAudio: ['Send audio', '投送声音'],
+  suppress: ['Mute shared tab on this device', '抑制本机标签页声音'],
   endShare : ['Stop sharing', '结束共享'],
   screen : ['Share screen', '共享屏幕'],
   camera : ['Camera', '摄像头'],
@@ -65,7 +69,7 @@ function controls() {
     window.addEventListener('beforeunload', confirmLeave);
   else
     window.removeEventListener('beforeunload', confirmLeave);
-  for (const id of ['open', 'file'])
+  for (const id of ['open', 'file-play', 'url-source', 'file-source'])
     el(id).disabled = !online;
   const live = !!(localCapture || state.live);
   el('toggle').hidden = live;
@@ -143,15 +147,25 @@ function connect() {
   };
 }
 
+for (const type of ['url', 'file']) {
+  el(type + '-source').onclick = () => el(type + '-dialog').showModal();
+}
+for (const button of document.querySelectorAll('[data-close]'))
+  button.onclick = () => button.closest('dialog').close();
+
 el('url-form').onsubmit = event => {
   event.preventDefault();
   send({type : 'url', url : el('url').value.trim()});
+  el('url-dialog').close();
 };
-el('file').onchange = event => {
-  if (!event.target.files.length)
+el('file-form').onsubmit = event => {
+  event.preventDefault();
+  const input = el('file');
+  if (!input.files.length)
     return;
-  file = event.target.files[0];
-  event.target.value = '';
+  file = input.files[0];
+  input.value = '';
+  el('file-dialog').close();
   send({type : 'file', key : ++key, name : file.name, size : file.size});
 };
 el('toggle').onclick = () => send({type : state.state === 'PLAYING' ? 'pause' : 'play'});
@@ -175,9 +189,4 @@ function showCaptureLink() {
   link.textContent = address;
   prompt.hidden = false;
   link.focus();
-}
-
-if (location.protocol === 'http:') {
-  el('screen').onclick = showCaptureLink;
-  el('camera').onclick = showCaptureLink;
 }

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="{{lang}}" data-port="{{port}}">
+<html lang="{{lang}}" data-port="{{port}}" data-width="{{width}}" data-height="{{height}}" data-hz="{{hz}}" data-limit="{{limit}}">
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Predestination TV Exo</title>
 <link rel="stylesheet" href="/web/player.css"><script defer src="/web/player.js"></script><script defer src="/web/capture.js"></script>
@@ -10,10 +10,20 @@
 <div id="timeline"><label class="sr" for="seek" data-label="seek">Position</label><input id="seek" type="range" min="0" max="0" step="1" disabled>
 <div class="time"><output id="position">0:00</output><output id="duration">0:00</output></div></div>
 <div class="actions"><button id="toggle" disabled data-label="play">Play</button><button id="stop" disabled data-label="stop">Stop</button></div></section>
-<section><form id="url-form"><label for="url" data-label="url">Media URL</label><div class="row"><input id="url" type="url" required placeholder="https://…" autocomplete="off"><button id="open" disabled data-label="open">Play URL</button></div></form>
-<label for="file" data-label="local">Local file</label><input id="file" type="file" accept="audio/*,video/*,.mkv,.m4b,.flac" disabled>
-<p id="hint" data-label="hint">Keep this page open while playing a local file.</p></section>
-<section><label hidden><span data-label="screenScale">Screen share scale</span> <select id="screen-scale"></select></label><label hidden><input id="screen-audio" type="checkbox"> <span data-label="screenAudio">Share screen audio</span></label><label hidden><input id="camera-mic" type="checkbox"> <span data-label="cameraMic">Use camera microphone</span></label><div class="actions"><button id="screen" data-label="screen">Share screen</button><button id="camera" data-label="camera">Camera</button></div>
-<p id="capture-link" hidden><span data-label="httpsHint">Your browser requires HTTPS to access the screen and camera. Click</span> <a target="_blank" rel="noopener"></a> <span data-label="continueHttps">to continue.</span><br><span data-label="firstHttps">You may see a security warning on your first visit.</span></p>
-</section>
+<section class="sources">
+<button id="url-source" data-label="open"></button><button id="file-source" data-label="playFile"></button>
+<button id="screen" data-label="screen"></button><button id="camera" data-label="camera"></button></section>
+<dialog id="url-dialog" aria-labelledby="url-heading"><h2 id="url-heading" data-label="open"></h2>
+<form id="url-form"><label for="url" data-label="url"></label><input id="url" type="url" required placeholder="https://…" autocomplete="off">
+<div class="actions"><button type="button" data-close data-label="cancel"></button><button id="open" disabled data-label="play"></button></div></form></dialog>
+<dialog id="file-dialog" aria-labelledby="file-heading"><h2 id="file-heading" data-label="playFile"></h2>
+<form id="file-form"><label for="file" data-label="local"></label><input id="file" type="file" required accept="audio/*,video/*,.mkv,.m4b,.flac">
+<p id="hint" data-label="hint"></p><div class="actions"><button type="button" data-close data-label="cancel"></button><button id="file-play" disabled data-label="play"></button></div></form></dialog>
+<dialog id="capture-dialog" aria-labelledby="capture-heading"><h2 id="capture-heading"></h2>
+<p id="setup-status" role="status"></p><p id="capture-link" hidden><span data-label="httpsHint"></span> <a target="_blank" rel="noopener"></a> <span data-label="continueHttps"></span><br><span data-label="firstHttps"></span></p>
+<div id="options" hidden>
+<label><span data-label="screenScale"></span> <select id="screen-scale"></select></label>
+<label><input id="send-audio" type="checkbox"> <span id="audio-label" data-label="sendAudio"></span></label>
+<label id="suppress-label"><input id="suppress" type="checkbox" checked> <span data-label="suppress"></span></label></div>
+<div class="actions"><button data-close data-label="close"></button><button id="cast" hidden data-label="cast"></button></div></dialog>
 <p id="error" role="alert"></p></main></html>

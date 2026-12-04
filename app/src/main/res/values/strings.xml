@@ -160,4 +160,8 @@
     <string name="rotate_screen">Rotate screen</string>
     <string name="web_playback_title">Playback</string>
     <string name="live_mode">Live mode</string>
+    <string name="capture_default">Default live sending resolution</string>
+    <string name="capture_save">Save</string>
+    <string name="display_modes">Display modes</string>
+    <string name="approval_busy_retry">This page will retry automatically when the other request finishes or expires.</string>
 </resources>
