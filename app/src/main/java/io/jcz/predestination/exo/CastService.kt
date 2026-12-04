@@ -211,6 +211,12 @@ internal class CastService : Service(), Renderer {
         router.action(service, action)
     }
 
+    override fun signal(command: String, id: String, offer: String) = onMain {
+        (visiblePlayer ?: throw IllegalStateException("Open the receiver on the device")).signal(command, id, offer)
+    }
+
+    override fun liveMode() = onMain { visiblePlayer?.liveMode() == true }
+
     override fun playbackTitle() = onMain { router.playbackTitle() }
 
     override fun stopIfCurrent(uri: String) = onMain { router.stopIfCurrent(uri) }

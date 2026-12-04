@@ -10,3 +10,5 @@ button:disabled{opacity:.5;cursor:default}#toggle,#open{background:#d4abf5;color
 label{display:block;font-weight:600;margin-bottom:.6rem}.row input{min-width:0;flex:1}.row button{white-space:nowrap}
 form{margin-bottom:1.5rem}#file{max-width:100%}#hint{font-size:.9rem}#error{color:#ffc2ba}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+
+#preview{width:100%;max-height:45vh;background:#000;margin-top:1rem}

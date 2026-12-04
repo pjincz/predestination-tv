@@ -3,6 +3,13 @@
 const el = id => document.getElementById(id);
 const zh = document.documentElement.lang === 'zh';
 const labels = {
+  endShare : ['Stop sharing', '结束共享'],
+  screen : ['Share screen', '共享屏幕'],
+  camera : ['Camera', '摄像头'],
+  httpsHint : ['Your browser requires HTTPS to access the screen and camera. Click', '浏览器需要 HTTPS 协议才能访问屏幕和摄像头。点击'],
+  continueHttps : ['to continue.', '继续访问。'],
+  firstHttps : ['You may see a security warning on your first visit.', '首次访问时，你可能会遇到安全提示。'],
+  live : ['Live mode', '实时模式'],
   settings : [ 'Settings', '设置' ],
   logs : [ 'Logs', '运行日志' ],
   seek : [ 'Position', '进度' ],
@@ -46,16 +53,26 @@ function confirmLeave(event) {
   event.returnValue = true;
 }
 
+let localCapture = null;
+
 function controls() {
   const online = ws?.readyState === WebSocket.OPEN;
-  if (online && state.ownsFile && ['PLAYING', 'PAUSED_PLAYBACK', 'TRANSITIONING'].includes(state.state))
+  if (localCapture || (online && state.ownsFile &&
+      ['PLAYING', 'PAUSED_PLAYBACK', 'TRANSITIONING'].includes(state.state)))
     window.addEventListener('beforeunload', confirmLeave);
   else
     window.removeEventListener('beforeunload', confirmLeave);
   for (const id of ['open', 'file'])
     el(id).disabled = !online;
-  for (const id of ['toggle', 'stop'])
-    el(id).disabled = !online || !state.uri;
+  const live = !!(localCapture || state.live);
+  el('toggle').hidden = live;
+  el('timeline').hidden = live;
+  el('toggle').disabled = !online || !state.uri;
+  el('stop').disabled = !localCapture && (!online || (!state.uri && !state.live));
+  el('stop').textContent = label(live ? 'endShare' : 'stop');
+  el('title').textContent = live ? label('live') : state.title || '—';
+  el('resource').hidden = live;
+  if (live) el('state').textContent = label(localCapture && !state.live ? 'connecting' : 'PLAYING');
   el('seek').disabled = !online || !seconds(state.duration);
   el('toggle').textContent = label(state.state === 'PLAYING' ? 'pause' : 'play');
 }
@@ -80,7 +97,7 @@ function progress() {
 }
 
 function connect() {
-  const socket = new WebSocket('ws://' + location.hostname + ':' +
+  const socket = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.hostname + ':' +
                                document.documentElement.dataset.port + '/playback');
   ws = socket;
   el('state').textContent = label('connecting');
@@ -135,7 +152,7 @@ el('file').onchange = event => {
   send({type : 'file', key : ++key, name : file.name, size : file.size});
 };
 el('toggle').onclick = () => send({type : state.state === 'PLAYING' ? 'pause' : 'play'});
-el('stop').onclick = () => send({type : 'stop'});
+el('stop').onclick = () => localCapture ? localCapture() : send({type : 'stop'});
 el('seek').oninput = () => {
   dragging = true;
   progress();
@@ -146,3 +163,18 @@ el('seek').onchange = () => {
 };
 setInterval(progress, 250);
 connect();
+
+function showCaptureLink() {
+  const address = 'https://' + location.host;
+  const prompt = el('capture-link');
+  const link = prompt.querySelector('a');
+  link.href = address;
+  link.textContent = address;
+  prompt.hidden = false;
+  link.focus();
+}
+
+if (location.protocol === 'http:') {
+  el('screen').onclick = showCaptureLink;
+  el('camera').onclick = showCaptureLink;
+}

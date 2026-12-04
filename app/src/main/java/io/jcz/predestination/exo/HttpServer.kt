@@ -12,7 +12,7 @@ import java.util.concurrent.TimeUnit
 
 internal data class HttpRequest(
     val method: String, val path: String, val headers: Map<String, String>,
-    val body: ByteArray, val peer: InetAddress
+    val body: ByteArray, val peer: InetAddress, val secure: Boolean = false
 )
 
 internal data class HttpResponse(
@@ -24,6 +24,7 @@ internal data class HttpResponse(
 internal class HttpServer(
     address: InetAddress,
     preferredPort: Int = 0,
+    private val negotiate: ((Socket) -> Socket)? = null,
     private val upload: ((HttpRequest, InputStream, Int) -> HttpResponse)? = null,
     private val handler: (HttpRequest) -> HttpResponse
 ) : AutoCloseable {
@@ -45,11 +46,18 @@ internal class HttpServer(
             clients.add(client)
             try {
                 workers.execute {
-                    client.use {
+                    val transport = try {
+                        client.soTimeout = 3000
+                        negotiate?.invoke(client) ?: client
+                    } catch (e: Exception) {
+                        clients.remove(client)
+                        client.close()
+                        return@execute
+                    }
+                    transport.use {
                         var phase = "request line"
                         try {
-                            client.soTimeout = 3000
-                            val input = client.getInputStream().buffered()
+                            val input = transport.getInputStream().buffered()
                             val start = line(input, 2048).split(' ')
                             require(start.size == 3 && start[2] in listOf("HTTP/1.0", "HTTP/1.1"))
                             phase = "headers"
@@ -71,8 +79,8 @@ internal class HttpServer(
                             phase = "body"
                             val size = headers["content-length"]?.toInt() ?: 0
                             if (start[1] in setOf("/admin/update", "/settings/update") && upload != null) {
-                                val request = HttpRequest(start[0], start[1], headers, byteArrayOf(), client.inetAddress)
-                                write(client, upload(request, input, size))
+                                val request = HttpRequest(start[0], start[1], headers, byteArrayOf(), client.inetAddress, transport is javax.net.ssl.SSLSocket)
+                                write(transport, upload(request, input, size))
                                 return@execute
                             }
                             require(size in 0..65536)
@@ -83,16 +91,16 @@ internal class HttpServer(
                                 require(count > 0)
                                 offset += count
                             }
-                            val request = HttpRequest(start[0], start[1], headers, body, client.inetAddress)
+                            val request = HttpRequest(start[0], start[1], headers, body, client.inetAddress, transport is javax.net.ssl.SSLSocket)
                             phase = "handler"
-                            write(client, handler(request))
+                            write(transport, handler(request))
                         } catch (error: Exception) {
                             if (phase == "request line" && error is java.net.SocketTimeoutException)
                                 return@execute
                             val status = if (phase == "handler") 500 else 400
                             val detail = if (error is java.net.SocketTimeoutException) "read timeout" else "invalid format or processing failed"
                             runCatching {
-                                write(client, HttpResponse(status, "$phase: $detail",
+                                write(transport, HttpResponse(status, "$phase: $detail",
                                     mapOf("Content-Type" to "text/plain; charset=utf-8")))
                             }
                         } finally {

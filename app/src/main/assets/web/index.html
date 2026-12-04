@@ -2,14 +2,18 @@
 <html lang="{{lang}}" data-port="{{port}}">
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Predestination TV Exo</title>
-<link rel="stylesheet" href="/web/player.css"><script defer src="/web/player.js"></script>
+<link rel="stylesheet" href="/web/player.css"><script defer src="/web/player.js"></script><script defer src="/web/capture.js"></script>
 <header><strong>Predestination TV Exo</strong><nav><a href="/settings" target="_blank" rel="noopener" data-label="settings">Settings</a><a href="/logs" target="_blank" rel="noopener" data-label="logs">Logs</a></nav></header>
 <main>
 <section><p id="state" role="status"></p><h1 id="title">—</h1><p id="resource" dir="auto"></p>
-<label class="sr" for="seek" data-label="seek">Position</label><input id="seek" type="range" min="0" max="0" step="1" disabled>
-<div class="time"><output id="position">0:00</output><output id="duration">0:00</output></div>
+<p id="capture-status" role="status"></p><video id="preview" autoplay muted playsinline hidden></video>
+<div id="timeline"><label class="sr" for="seek" data-label="seek">Position</label><input id="seek" type="range" min="0" max="0" step="1" disabled>
+<div class="time"><output id="position">0:00</output><output id="duration">0:00</output></div></div>
 <div class="actions"><button id="toggle" disabled data-label="play">Play</button><button id="stop" disabled data-label="stop">Stop</button></div></section>
 <section><form id="url-form"><label for="url" data-label="url">Media URL</label><div class="row"><input id="url" type="url" required placeholder="https://…" autocomplete="off"><button id="open" disabled data-label="open">Play URL</button></div></form>
 <label for="file" data-label="local">Local file</label><input id="file" type="file" accept="audio/*,video/*,.mkv,.m4b,.flac" disabled>
 <p id="hint" data-label="hint">Keep this page open while playing a local file.</p></section>
+<section><div class="actions"><button id="screen" data-label="screen">Share screen</button><button id="camera" data-label="camera">Camera</button></div>
+<p id="capture-link" hidden><span data-label="httpsHint">Your browser requires HTTPS to access the screen and camera. Click</span> <a target="_blank" rel="noopener"></a> <span data-label="continueHttps">to continue.</span><br><span data-label="firstHttps">You may see a security warning on your first visit.</span></p>
+</section>
 <p id="error" role="alert"></p></main></html>

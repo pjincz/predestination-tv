@@ -17,6 +17,8 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 internal interface Renderer {
+    fun signal(command: String, id: String, offer: String): String = throw IllegalStateException("Open the receiver on the device")
+    fun liveMode(): Boolean = false
     fun playbackTitle(): String = ""
     fun action(service: String, action: SoapAction): Map<String, String>
     fun stopIfCurrent(uri: String) {
@@ -34,8 +36,8 @@ internal class DlnaReceiver(
 ) : AutoCloseable {
     private val timer = Executors.newSingleThreadScheduledExecutor()
     private val subscriptions = ConcurrentHashMap<String, Subscription>()
-    private val http: HttpServer = HttpServer(address, preferredPort = 7777, upload = { request, input, size ->
-        if (closed) HttpResponse(503) else admin.upload(request, baseUrl, input, size)
+    private val http: HttpServer = HttpServer(address, preferredPort = 7777, negotiate = ReceiverTls::negotiate, upload = { request, input, size ->
+        if (closed) HttpResponse(503) else admin.upload(request, origin(request), input, size)
     }, handler = ::request)
     private val group = InetAddress.getByName("239.255.255.250")
     private val networkInterface = NetworkInterface.getByInetAddress(address)
@@ -52,6 +54,13 @@ internal class DlnaReceiver(
         }
     } catch (error: Exception) { http.close(); timer.shutdownNow(); throw error }
     private val web = WebPlayback(address, baseUrl, admin, renderer).apply { start() }
+    private val secureWeb = lazy {
+        WebPlayback(address, baseUrl.replaceFirst("http:", "https:"), admin, renderer).apply {
+            setWebSocketFactory(org.java_websocket.server.DefaultSSLWebSocketServerFactory(ReceiverTls.context))
+            start()
+        }
+    }
+    private fun origin(request: HttpRequest) = if (request.secure) baseUrl.replaceFirst("http:", "https:") else baseUrl
     private val targets = listOf("upnp:rootdevice", id, DEVICE, AV, RC, CM)
     private val location = "http://${address.hostAddress}:${http.port}/description.xml"
     val baseUrl get() = "http://${address.hostAddress}:${http.port}"
@@ -134,8 +143,21 @@ internal class DlnaReceiver(
     private fun request(request: HttpRequest): HttpResponse {
         Log.d("TvCast", "${request.peer.hostAddress} ${request.method} ${request.path.substringBefore('?')}")
         if (closed) return HttpResponse(503)
-        if (request.path in setOf("/", "/settings", "/logs", "/admin", "/admin/logs", "/web/player.js", "/web/player.css"))
-            return admin.handle(request, baseUrl, web.port)
+        if (request.secure && request.path == "/capture/signal") {
+            if (request.method != "POST" || request.headers["origin"] != baseUrl.replaceFirst("http:", "https:") ||
+                request.headers["host"] != baseUrl.substringAfter("://") || !admin.mayControl(request))
+                return HttpResponse(403)
+            return try {
+                val msg = org.json.JSONObject(request.body.toString(Charsets.UTF_8))
+                val id = msg.getString("id")
+                require(java.util.UUID.fromString(id).toString() == id)
+                val result = renderer.signal(msg.getString("command"), id, msg.optString("offer"))
+                HttpResponse(body = result, headers = mapOf("Cache-Control" to "no-store", "Content-Type" to "text/plain"))
+            } catch (e: Exception) { HttpResponse(409, e.message.orEmpty()) }
+        }
+        if (request.path in setOf("/", "/capture", "/capture/session", "/settings", "/logs",
+                "/admin", "/admin/logs", "/web/player.js", "/web/player.css", "/web/capture.js"))
+            return admin.handle(request, origin(request), if (request.secure) secureWeb.value.listeningPort() else web.listeningPort())
         if (request.method == "GET" && request.path == "/description.xml")
             return HttpResponse(body = description())
         val parts = request.path.trim('/').split('/')
@@ -278,6 +300,7 @@ internal class DlnaReceiver(
     override fun close() {
         closed = true
         runCatching { announce("ssdp:byebye") }
+        if (secureWeb.isInitialized()) secureWeb.value.shutdown()
         web.shutdown()
         ssdp.close()
         http.close()

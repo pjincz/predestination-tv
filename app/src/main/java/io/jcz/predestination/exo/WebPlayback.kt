@@ -24,11 +24,20 @@ internal class WebPlayback(address: InetAddress, private val origin: String,
     private val ticks = Executors.newSingleThreadScheduledExecutor()
     private class Client(val request: HttpRequest) {
         @Volatile var uri = ""
+        @Volatile var shareId = ""
         val sequence = AtomicInteger()
         val reads = ConcurrentHashMap<Int, CompletableFuture<ByteArray>>()
     }
 
+    private val listening = java.util.concurrent.CountDownLatch(1)
+
+    fun listeningPort(): Int {
+        check(listening.await(3, TimeUnit.SECONDS)) { "Playback socket did not start" }
+        return port
+    }
+
     override fun onStart() {
+        listening.countDown()
         connectionLostTimeout = 15
         ticks.scheduleWithFixedDelay({ runCatching { broadcastState() } }, 0, 1, TimeUnit.SECONDS)
     }
@@ -56,8 +65,9 @@ internal class WebPlayback(address: InetAddress, private val origin: String,
         if (clients.isEmpty()) return
         val info = action("GetPositionInfo")
         val state = action("GetTransportInfo")
+        val live = renderer.liveMode()
         val message = JSONObject().put("type", "state")
-            .put("state", state["CurrentTransportState"]).put("position", info["RelTime"])
+            .put("live", live).put("state", if (live) "PLAYING" else state["CurrentTransportState"]).put("position", info["RelTime"])
             .put("localName", BrowserMedia.fileName(info["TrackURI"]))
             .put("duration", info["TrackDuration"]).put("uri", info["TrackURI"])
             .put("title", if (info["TrackURI"].isNullOrEmpty()) "" else renderer.playbackTitle())
@@ -77,6 +87,13 @@ internal class WebPlayback(address: InetAddress, private val origin: String,
             require(message.length <= 8192)
             val msg = JSONObject(message)
             when (msg.getString("type")) {
+                "bindShare" -> {
+                    require(origin.startsWith("https://"))
+                    val id = msg.getString("id")
+                    require(java.util.UUID.fromString(id).toString() == id)
+                    renderer.signal("status", id, "")
+                    client.shareId = id
+                }
                 "url" -> {
                     val uri = Protocol.mediaUri(msg.getString("url"))
                     require(java.net.URI(uri).host != BrowserMedia.HOST)
@@ -132,6 +149,11 @@ internal class WebPlayback(address: InetAddress, private val origin: String,
 
     override fun onClose(ws: WebSocket, code: Int, reason: String, remote: Boolean) {
         val client = clients.remove(ws) ?: return
+        if (client.shareId.isNotEmpty()) {
+            runCatching { renderer.signal("stop", client.shareId, "") }.onSuccess {
+                AppLog.record("TvScreenShare", "Stopped after sender control socket closed ($code)")
+            }
+        }
         client.reads.values.forEach { it.completeExceptionally(IOException("Browser disconnected")) }
         if (client.uri.isNotEmpty()) {
             BrowserMedia.forget(client.uri)

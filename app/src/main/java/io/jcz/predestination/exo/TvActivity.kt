@@ -563,6 +563,8 @@ internal class TvActivity : Activity(), Renderer {
         }
     }
 
+    override fun liveMode() = share != null
+
     override fun playbackTitle() = TvOsd.displayTitle(player.mediaMetadata.title?.toString(), currentTrackUri(),
         if (player.mediaItemCount <= 1) castTitle else null, tr(R.string.cast_media))
 
@@ -584,6 +586,7 @@ internal class TvActivity : Activity(), Renderer {
     }
 
     override fun onStop() {
+        closeShare()
         main.removeCallbacks(hideGestureFeedback)
         gestureFeedback.visibility = View.GONE
         rememberPosition()
@@ -768,7 +771,7 @@ internal class TvActivity : Activity(), Renderer {
             leaveWallPage()
         }
         if (sleeping) return
-        val idle = resumed &&
+        val idle = share == null && resumed &&
             hasWindowFocus() && adminDialog?.isShowing != true && updateDialog?.isShowing != true &&
             gainDialog?.isShowing != true && exitDialog?.isShowing != true && osd.visibility != View.VISIBLE && isWaiting()
         val now = android.os.SystemClock.elapsedRealtime()
@@ -861,6 +864,10 @@ internal class TvActivity : Activity(), Renderer {
     }
 
     private fun handleBack() {
+        if (share != null) {
+            if (osd.visibility == View.VISIBLE) osd.hide() else closeShare()
+            return
+        }
         if (sleeping) { restoreScreen(); return }
         if (holdingLastFrame()) {
             lastBackAt = null
@@ -1109,6 +1116,7 @@ internal class TvActivity : Activity(), Renderer {
     }
 
     private fun setCurrentTransportUri(next: String, nextMeta: String) {
+        closeShare()
         if (next.isNotEmpty()) Protocol.mediaUri(next)
         externalItems = emptyList()
         nextUri = ""
@@ -1167,7 +1175,43 @@ internal class TvActivity : Activity(), Renderer {
             }
     }
 
+    private var share: ScreenShare? = null
+
+    private fun closeShare() {
+        val current = share ?: return
+        share = null
+        current.close()
+        osd.hide()
+        if (playerActive) updateStatus()
+    }
+
+    override fun signal(command: String, id: String, offer: String): String {
+        if (command == "start") {
+            require(playerActive && resumed) { "Open the receiver on the device" }
+            require(offer.startsWith("v=0") && offer.lineSequence().count { it.startsWith("m=") } == 1 &&
+                offer.lineSequence().any { it.startsWith("m=video ") }) { "Expected one video track" }
+            require(share == null) { "Screen sharing already active" }
+            restoreScreen()
+            stopPlayback()
+            uri = ""
+            osd.hide()
+            val current = ScreenShare(this, id, offer) { if (share === it) closeShare() }
+            share = current
+            val root = osd.parent as FrameLayout
+            root.addView(current.container, root.indexOfChild(osd), FrameLayout.LayoutParams(-1, -1))
+            updateStatus()
+            return ""
+        }
+        val current = share?.takeIf { it.id == id } ?: throw IllegalStateException("Screen sharing ended")
+        return when (command) {
+            "status" -> { current.heartbeat(); current.answer }
+            "stop" -> { closeShare(); "" }
+            else -> throw IllegalArgumentException("Unknown command")
+        }
+    }
+
     private fun stopPlayback() {
+        closeShare()
         rememberPosition()
         endedUntil = 0L
         leaveWallPage()
@@ -1394,6 +1438,14 @@ internal class TvActivity : Activity(), Renderer {
         updateAdminApproval()
         confirmUpdate()
         updateBufferingProgress()
+        if (share != null) {
+            osd.title.text = tr(R.string.live_mode)
+            osd.source.visibility = View.GONE
+            osd.playbackState.text = tr(R.string.playing)
+            osd.configure(setOf(R.string.stop), emptyMap(), emptySet(), R.string.stop,
+                transport = false, hasDuration = false, seekable = false)
+            return
+        }
         val waiting = isWaiting()
         val holding = holdingLastFrame()
         endedCountdown.visibility = if (holding) View.VISIBLE else View.GONE

@@ -156,4 +156,5 @@
     <string name="music_player_mode">音乐播放器模式</string>
     <string name="rotate_screen">旋转屏幕</string>
     <string name="web_playback_title">播放控制</string>
+    <string name="live_mode">实时模式</string>
 </resources>

@@ -75,7 +75,7 @@ internal class AdminPage(private val context: Context) {
     fun upload(request: HttpRequest, baseUrl: String, input: java.io.InputStream, size: Int): HttpResponse {
         if (request.method != "POST") return HttpResponse(405)
         val authorized = synchronized(this) {
-            request.headers["host"] == baseUrl.removePrefix("http://") &&
+            request.headers["host"] == baseUrl.substringAfter("://") &&
                 request.headers["origin"] == baseUrl && !blocked(request) && authenticated(request)
         }
         if (!authorized) return HttpResponse(403, context.tr(R.string.sign_in_again))
@@ -89,11 +89,19 @@ internal class AdminPage(private val context: Context) {
 
     @Synchronized
     fun handle(request: HttpRequest, baseUrl: String, webPort: Int = 0): HttpResponse {
-        if (request.headers["host"] != baseUrl.removePrefix("http://")) return page(403, context.tr(R.string.invalid_address))
+        if (request.headers["host"] != baseUrl.substringAfter("://")) return page(403, context.tr(R.string.invalid_address))
         if (blocked(request)) return page(403, context.tr(R.string.admin_access_denied)).withCookie(APPROVAL_COOKIE, "", 0)
         if (request.path == "/settings" && request.method == "POST") return saveSettings(request, baseUrl)
         if (request.method != "GET") return page(405, context.tr(R.string.method_unsupported))
-        if (request.headers["sec-fetch-site"] == "cross-site") return page(403, context.tr(R.string.open_admin_directly))
+        if (request.headers["sec-fetch-site"] == "cross-site") {
+            // Commit an HTTPS document before navigating again so Strict cookies are available.
+            val fromControlPage = request.secure && request.path in setOf("/", "/capture", "/capture/session") &&
+                request.headers["sec-fetch-mode"] == "navigate" && request.headers["sec-fetch-dest"] == "document" &&
+                request.headers["referer"] == baseUrl.replaceFirst("https:", "http:") + "/"
+            if (fromControlPage) return page(200, context.tr(R.string.web_playback_title),
+                """<script>location.replace('/capture/session')</script><a href="/capture/session">Continue</a>""")
+            return page(403, context.tr(R.string.open_admin_directly))
+        }
         val now = SystemClock.elapsedRealtime()
         if (request.path == "/admin" || request.path == "/admin/logs") {
             val target = if (request.path == "/admin") "/settings" else "/logs"
@@ -104,10 +112,12 @@ internal class AdminPage(private val context: Context) {
                     - System.currentTimeMillis()) / 1000).toInt())
             else redirect
         }
-        if (request.path == "/web/player.js" || request.path == "/web/player.css") {
+        if (request.path in setOf("/web/player.js", "/web/player.css", "/web/capture.js")) {
             val type = if (request.path.endsWith(".js")) "text/javascript" else "text/css"
             return asset(request.path.drop(1), type)
         }
+        if (request.path == "/capture" || request.path == "/capture/session")
+            return HttpResponse(303, headers = mapOf("Location" to "/", "Cache-Control" to "no-store"))
         fun authorizedPage(): HttpResponse {
             if (request.path == "/logs") {
                 return HttpResponse(body = AppLog.read(), headers = mapOf(
@@ -122,7 +132,7 @@ internal class AdminPage(private val context: Context) {
                 return response.copy(body = response.body.replace("{{port}}", webPort.toString())
                     .replace("{{lang}}", languageSettings.language()),
                     headers = response.headers + ("Content-Security-Policy" to
-                        "default-src 'self'; connect-src ws://${request.headers["host"]?.substringBefore(':')}:$webPort; frame-ancestors 'none'; form-action 'self'"))
+                        "default-src 'self'; media-src 'self' blob:; connect-src 'self' ${if (request.secure) "wss" else "ws"}://${request.headers["host"]?.substringBefore(':')}:$webPort; frame-ancestors 'none'; form-action 'self'"))
             }
             return dashboard()
         }
