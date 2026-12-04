@@ -13,7 +13,7 @@
 <section><form id="url-form"><label for="url" data-label="url">Media URL</label><div class="row"><input id="url" type="url" required placeholder="https://…" autocomplete="off"><button id="open" disabled data-label="open">Play URL</button></div></form>
 <label for="file" data-label="local">Local file</label><input id="file" type="file" accept="audio/*,video/*,.mkv,.m4b,.flac" disabled>
 <p id="hint" data-label="hint">Keep this page open while playing a local file.</p></section>
-<section><div class="actions"><button id="screen" data-label="screen">Share screen</button><button id="camera" data-label="camera">Camera</button></div>
+<section><label hidden><span data-label="screenScale">Screen share scale</span> <select id="screen-scale"></select></label><label hidden><input id="screen-audio" type="checkbox"> <span data-label="screenAudio">Share screen audio</span></label><label hidden><input id="camera-mic" type="checkbox"> <span data-label="cameraMic">Use camera microphone</span></label><div class="actions"><button id="screen" data-label="screen">Share screen</button><button id="camera" data-label="camera">Camera</button></div>
 <p id="capture-link" hidden><span data-label="httpsHint">Your browser requires HTTPS to access the screen and camera. Click</span> <a target="_blank" rel="noopener"></a> <span data-label="continueHttps">to continue.</span><br><span data-label="firstHttps">You may see a security warning on your first visit.</span></p>
 </section>
 <p id="error" role="alert"></p></main></html>

@@ -1188,8 +1188,12 @@ internal class TvActivity : Activity(), Renderer {
     override fun signal(command: String, id: String, offer: String): String {
         if (command == "start") {
             require(playerActive && resumed) { "Open the receiver on the device" }
-            require(offer.startsWith("v=0") && offer.lineSequence().count { it.startsWith("m=") } == 1 &&
-                offer.lineSequence().any { it.startsWith("m=video ") }) { "Expected one video track" }
+            val media = offer.lineSequence().filter { it.startsWith("m=") }
+                .map { it.substringBefore(' ') }.toList()
+            require(offer.startsWith("v=0") && media.count { it == "m=video" } == 1 &&
+                media.all { it == "m=video" || it == "m=audio" } && media.size <= 2) {
+                "Expected one video track and at most one audio track"
+            }
             require(share == null) { "Screen sharing already active" }
             restoreScreen()
             stopPlayback()

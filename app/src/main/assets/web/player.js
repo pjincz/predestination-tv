@@ -3,6 +3,9 @@
 const el = id => document.getElementById(id);
 const zh = document.documentElement.lang === 'zh';
 const labels = {
+  cameraMic : ['Use microphone with camera', '\u6444\u50cf\u5934\u4f7f\u7528\u9ea6\u514b\u98ce'],
+  screenAudio : ['Share screen audio', '\u5171\u4eab\u5c4f\u5e55\u58f0\u97f3'],
+  screenScale : ['Screen share scale', '\u5c4f\u5e55\u5171\u4eab\u7f29\u653e'],
   endShare : ['Stop sharing', '结束共享'],
   screen : ['Share screen', '共享屏幕'],
   camera : ['Camera', '摄像头'],
