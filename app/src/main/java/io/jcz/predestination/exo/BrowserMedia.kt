@@ -12,8 +12,7 @@ import java.util.concurrent.ConcurrentHashMap
 /** The reserved host lets the normal cast pipeline carry an ephemeral, seekable browser file. */
 internal object BrowserMedia {
     const val HOST = "browser-file.invalid"
-    const val BLOCK = 256 * 1024
-    class File(val name: String, val size: Long, val fetch: (Long, Int) -> ByteArray)
+    class File(val name: String, val size: Long, val stream: (Long, Long) -> java.io.InputStream)
     private val files = ConcurrentHashMap<String, File>()
 
     fun factory(context: android.content.Context): DataSource.Factory {
@@ -38,8 +37,7 @@ internal object BrowserMedia {
         private var uri: Uri? = null
         private var cursor = 0L
         private var end = 0L
-        private var block = ByteArray(0)
-        private var index = 0
+        private var input: java.io.InputStream? = null
 
         override fun open(spec: DataSpec): Long {
             if (spec.uri.host != HOST) return fallback.open(spec)
@@ -58,15 +56,9 @@ internal object BrowserMedia {
             val file = local ?: return fallback.read(buffer, offset, length)
             if (length == 0) return 0
             if (cursor == end) return C.RESULT_END_OF_INPUT
-            if (index == block.size) {
-                val count = minOf(BLOCK.toLong(), end - cursor).toInt()
-                block = file.fetch(cursor, count)
-                if (block.size != count) throw IOException("Incomplete browser file block")
-                index = 0
-            }
-            val count = minOf(length, block.size - index)
-            block.copyInto(buffer, offset, index, index + count)
-            index += count
+            val stream = input ?: file.stream(cursor, end - cursor).also { input = it }
+            val count = stream.read(buffer, offset, minOf(length.toLong(), end - cursor).toInt())
+            if (count < 0) throw IOException("Browser upload ended early")
             cursor += count
             return count
         }
@@ -78,8 +70,8 @@ internal object BrowserMedia {
             if (local == null) fallback.close()
             local = null
             uri = null
-            block = ByteArray(0)
-            index = 0
+            input?.close()
+            input = null
         }
     }
 }

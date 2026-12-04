@@ -26,6 +26,7 @@ internal class HttpServer(
     preferredPort: Int = 0,
     private val negotiate: ((Socket) -> Socket)? = null,
     private val upload: ((HttpRequest, InputStream, Int) -> HttpResponse)? = null,
+    private val mediaUpload: ((HttpRequest, InputStream, Long) -> HttpResponse)? = null,
     private val handler: (HttpRequest) -> HttpResponse
 ) : AutoCloseable {
     private val socket = ServerSocket().apply {
@@ -40,6 +41,7 @@ internal class HttpServer(
     val port: Int get() = socket.localPort
     private val clients = java.util.concurrent.ConcurrentHashMap.newKeySet<Socket>()
     private val workers = ThreadPoolExecutor(4, 4, 0, TimeUnit.SECONDS, ArrayBlockingQueue(16))
+    private val mediaSlots = java.util.concurrent.Semaphore(2)
     private val acceptor = Thread({
         while (!socket.isClosed) {
             val client = try { socket.accept() } catch (_: Exception) { break }
@@ -77,6 +79,21 @@ internal class HttpServer(
                             }
                             require("transfer-encoding" !in headers)
                             phase = "body"
+                            if (start[1].startsWith("/playback/input/") && mediaUpload != null) {
+                                val length = headers["content-length"]?.toLongOrNull()
+                                val request = HttpRequest(start[0], start[1], headers, byteArrayOf(),
+                                    client.inetAddress, transport is javax.net.ssl.SSLSocket)
+                                val response = when {
+                                    start[0] != "PUT" || length == null || length <= 0 -> HttpResponse(400)
+                                    !mediaSlots.tryAcquire() -> HttpResponse(503)
+                                    else -> try {
+                                        transport.soTimeout = 15000
+                                        mediaUpload.invoke(request, input, length)
+                                    } finally { mediaSlots.release() }
+                                }
+                                write(transport, response)
+                                return@execute
+                            }
                             val size = headers["content-length"]?.toInt() ?: 0
                             if (start[1] in setOf("/admin/update", "/settings/update") && upload != null) {
                                 val request = HttpRequest(start[0], start[1], headers, byteArrayOf(), client.inetAddress, transport is javax.net.ssl.SSLSocket)

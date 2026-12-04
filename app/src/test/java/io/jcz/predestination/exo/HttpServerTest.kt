@@ -25,6 +25,20 @@ class HttpServerTest {
         }
     }
 
+    @Test fun streamsLargeMediaBodyBeforeUploadCompletes() {
+        val address = InetAddress.getLoopbackAddress()
+        HttpServer(address, mediaUpload = { _, input, length ->
+            HttpResponse(if (length == 5_000_000_000L && input.read() == 42) 200 else 400)
+        }) { error("Unexpected buffered request") }.use { server ->
+            Socket(address, server.port).use { socket ->
+                socket.soTimeout = 3000
+                socket.getOutputStream().write(("PUT /playback/input/test HTTP/1.1\r\n" +
+                    "Content-Length: 5000000000\r\n\r\n*").toByteArray())
+                assertTrue(socket.getInputStream().bufferedReader().readLine().startsWith("HTTP/1.1 200"))
+            }
+        }
+    }
+
     @Test fun rejectsOversizedAndAmbiguousRequests() {
         val address = InetAddress.getLoopbackAddress()
         HttpServer(address) { error("Rejected request reached handler") }.use { server ->

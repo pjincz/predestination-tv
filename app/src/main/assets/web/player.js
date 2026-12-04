@@ -117,10 +117,12 @@ function progress() {
 function connect() {
   const socket = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.hostname + ':' +
                                document.documentElement.dataset.port + '/playback');
+  const uploads = new Map();
   ws = socket;
   el('state').textContent = label('connecting');
   socket.onopen = controls;
   socket.onclose = event => {
+    for (const upload of uploads.values()) upload.abort();
     state = {};
     controls();
     el('state').textContent = label(event.code === 1008 ? 'expired' : 'disconnected');
@@ -130,20 +132,24 @@ function connect() {
   socket.onmessage = async event => {
     const msg = JSON.parse(event.data);
     if (msg.type === 'read') {
+      const controller = new AbortController();
+      uploads.set(msg.id, controller);
       try {
-        const selected = file;
-        if (!selected || msg.key !== key)
-          return;
-        const body = await selected.slice(msg.offset, msg.offset + msg.length).arrayBuffer();
-        const packet = new Uint8Array(4 + body.byteLength);
-        new DataView(packet.buffer).setInt32(0, msg.id);
-        packet.set(new Uint8Array(body), 4);
-        if (socket.readyState === WebSocket.OPEN)
-          socket.send(packet);
+        if (!file || msg.key !== key) throw new Error('File changed');
+        const response = await fetch('/playback/input/' + encodeURIComponent(msg.id), {
+          method: 'PUT',
+          body: file.slice(msg.offset, msg.offset + msg.length),
+          signal: controller.signal
+        });
+        if (!response.ok) throw new Error('Upload failed');
       } catch {
-        el('error').textContent = label('failed');
-        socket.close();
+        if (!controller.signal.aborted && socket.readyState === WebSocket.OPEN)
+          socket.send(JSON.stringify({type: 'uploadFailed', id: msg.id}));
+      } finally {
+        uploads.delete(msg.id);
       }
+    } else if (msg.type === 'cancelRead') {
+      uploads.get(msg.id)?.abort();
     } else if (msg.type === 'error') {
       el('error').textContent = msg.message;
     } else if (msg.type === 'state') {

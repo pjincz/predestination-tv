@@ -8,25 +8,35 @@ import org.json.JSONObject
 import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
-import java.nio.ByteBuffer
+import java.io.InputStream
+import java.io.FilterInputStream
+import java.util.UUID
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
 
 internal class WebPlayback(address: InetAddress, private val origin: String,
     private val admin: AdminPage, private val renderer: Renderer) :
     WebSocketServer(InetSocketAddress(address, 0), 2,
-        listOf(Draft_6455(emptyList(), listOf(org.java_websocket.protocols.Protocol("")), BrowserMedia.BLOCK + 8))) {
+        listOf(Draft_6455(emptyList(), listOf(org.java_websocket.protocols.Protocol("")), 8192))) {
 
     private val clients = ConcurrentHashMap<WebSocket, Client>()
     private val ticks = Executors.newSingleThreadScheduledExecutor()
     private class Client(val request: HttpRequest) {
         @Volatile var uri = ""
         @Volatile var shareId = ""
-        val sequence = AtomicInteger()
-        val reads = ConcurrentHashMap<Int, CompletableFuture<ByteArray>>()
+        val reads = ConcurrentHashMap<String, Upload>()
+    }
+
+    private class Upload(val length: Long) {
+        val input = CompletableFuture<InputStream>()
+        val done = CountDownLatch(1)
+        fun close() {
+            input.completeExceptionally(IOException("Browser upload closed"))
+            done.countDown()
+        }
     }
 
     private val listening = java.util.concurrent.CountDownLatch(1)
@@ -106,12 +116,13 @@ internal class WebPlayback(address: InetAddress, private val origin: String,
                     require(size in 1..9007199254740991L && name.length in 1..255)
                     val key = msg.getInt("key")
                     val uri = BrowserMedia.register(BrowserMedia.File(name, size) { offset, length ->
-                        readBlock(ws, client, key, offset, length)
+                        openUpload(ws, client, key, offset, length)
                     })
                     try { play(uri) } catch (e: Exception) { BrowserMedia.forget(uri); throw e }
                     BrowserMedia.forget(client.uri)
                     client.uri = uri
                 }
+                "uploadFailed" -> client.reads[msg.getString("id")]?.close()
                 "play" -> action("Play", "Speed" to "1")
                 "pause" -> action("Pause")
                 "stop" -> action("Stop")
@@ -127,24 +138,48 @@ internal class WebPlayback(address: InetAddress, private val origin: String,
         }
     }
 
-    private fun readBlock(ws: WebSocket, client: Client, key: Int, offset: Long, length: Int): ByteArray {
-        if (!ws.isOpen || client.reads.size >= 8) throw IOException("Browser file unavailable")
-        val id = client.sequence.incrementAndGet()
-        val result = CompletableFuture<ByteArray>()
-        client.reads[id] = result
+    private fun openUpload(ws: WebSocket, client: Client, key: Int, offset: Long, length: Long): InputStream {
+        val id = UUID.randomUUID().toString()
+        val upload = Upload(length)
+        client.reads[id] = upload
+        fun finish(cancel: Boolean) {
+            if (!client.reads.remove(id, upload)) return
+            upload.close()
+            if (cancel && ws.isOpen) runCatching {
+                ws.send(JSONObject().put("type", "cancelRead").put("id", id).toString())
+            }
+        }
         try {
             ws.send(JSONObject().put("type", "read").put("key", key).put("id", id)
                 .put("offset", offset).put("length", length).toString())
-            return result.get(12, TimeUnit.SECONDS)
+            val input = upload.input.get(12, TimeUnit.SECONDS)
+            return object : FilterInputStream(input) {
+                private var remaining = length
+                override fun read(bytes: ByteArray, offset: Int, length: Int): Int {
+                    val n = super.read(bytes, offset, length)
+                    if (n > 0) remaining -= n
+                    if (remaining == 0L) finish(false)
+                    return n
+                }
+                override fun close() = finish(remaining != 0L)
+            }
         } catch (e: Exception) {
-            throw IOException("Browser file read failed", e)
-        } finally { client.reads.remove(id) }
+            finish(true)
+            throw IOException("Browser upload unavailable", e)
+        }
     }
 
-    override fun onMessage(ws: WebSocket, data: ByteBuffer) {
-        if (data.remaining() !in 4..BrowserMedia.BLOCK + 4) { ws.close(1009); return }
-        val pending = clients[ws]?.reads?.remove(data.int) ?: return
-        pending.complete(ByteArray(data.remaining()).also { data.get(it) })
+    fun receiveFile(request: HttpRequest, input: InputStream, length: Long): HttpResponse {
+        val id = request.path.removePrefix("/playback/input/")
+        for (client in clients.values) {
+            val upload = client.reads[id] ?: continue
+            if (request.peer != client.request.peer || length != upload.length) return HttpResponse(403)
+            if (!upload.input.complete(input)) return HttpResponse(409)
+            // HttpServer owns the socket. Keep it open until the loader finishes or seeks.
+            upload.done.await()
+            return HttpResponse(200)
+        }
+        return HttpResponse(404)
     }
 
     override fun onClose(ws: WebSocket, code: Int, reason: String, remote: Boolean) {
@@ -154,7 +189,7 @@ internal class WebPlayback(address: InetAddress, private val origin: String,
                 AppLog.record("TvScreenShare", "Stopped after sender control socket closed ($code)")
             }
         }
-        client.reads.values.forEach { it.completeExceptionally(IOException("Browser disconnected")) }
+        client.reads.values.forEach { it.close() }
         if (client.uri.isNotEmpty()) {
             BrowserMedia.forget(client.uri)
             runCatching { renderer.stopIfCurrent(client.uri) }

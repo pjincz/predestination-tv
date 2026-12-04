@@ -38,7 +38,7 @@ internal class DlnaReceiver(
     private val subscriptions = ConcurrentHashMap<String, Subscription>()
     private val http: HttpServer = HttpServer(address, preferredPort = 7777, negotiate = ReceiverTls::negotiate, upload = { request, input, size ->
         if (closed) HttpResponse(503) else admin.upload(request, origin(request), input, size)
-    }, handler = ::request)
+    }, mediaUpload = ::receiveFile, handler = ::request)
     private val group = InetAddress.getByName("239.255.255.250")
     private val networkInterface = NetworkInterface.getByInetAddress(address)
     private val ssdp = try {
@@ -60,6 +60,12 @@ internal class DlnaReceiver(
             start()
         }
     }
+    private fun receiveFile(request: HttpRequest, input: java.io.InputStream, length: Long): HttpResponse {
+        if (closed) return HttpResponse(503)
+        if (request.headers["origin"] != origin(request) || !admin.mayControl(request)) return HttpResponse(403)
+        return (if (request.secure) secureWeb.value else web).receiveFile(request, input, length)
+    }
+
     private fun origin(request: HttpRequest) = if (request.secure) baseUrl.replaceFirst("http:", "https:") else baseUrl
     private val targets = listOf("upnp:rootdevice", id, DEVICE, AV, RC, CM)
     private val location = "http://${address.hostAddress}:${http.port}/description.xml"
