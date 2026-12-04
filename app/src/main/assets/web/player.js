@@ -3,6 +3,17 @@
 const el = id => document.getElementById(id);
 const zh = document.documentElement.lang === 'zh';
 const labels = {
+  soundQuality: ['Audio quality', '音质'],
+  mono32: ['Mono · 32 kbps', '单声道 · 32 kbps'],
+  stereo128: ['Stereo · 128 kbps', '双声道 · 128 kbps'],
+  stereo384: ['Stereo · 384 kbps', '双声道 · 384 kbps'],
+  stereo512: ['Stereo · 512 kbps', '双声道 · 512 kbps'],
+  stereo256: ['Stereo · 256 kbps', '双声道 · 256 kbps'],
+  encodingMode: ['Encoding mode', '编码模式'],
+  automatic: ['Automatic', '自动'],
+  manual: ['Manual', '手动'],
+  videoCodec: ['Video codec', '视频编码'],
+  fpsLimit: ['Maximum frame rate', '帧率上限'],
   playFile: ['Play file', '播放文件'],
   cancel: ['Cancel', '取消'],
   close: ['Close', '关闭'],

@@ -166,4 +166,5 @@
     <string name="approval_busy_retry">This page will retry automatically when the other request finishes or expires.</string>
     <string name="receiver_name">Receiver name</string>
     <string name="show_receiver_prefix">Show the “Predestination TV Exo” prefix</string>
+    <string name="video_decoders">Android video decoder capabilities</string>
 </resources>

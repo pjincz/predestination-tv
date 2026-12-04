@@ -135,6 +135,7 @@ internal class AdminPage(private val context: Context) {
         if (request.path == "/capture" || request.path == "/capture/session")
             return HttpResponse(303, headers = mapOf("Location" to "/", "Cache-Control" to "no-store"))
         fun authorizedPage(): HttpResponse {
+            if (request.path == "/settings/decoders") return decoderPage()
             if (request.path == "/logs") {
                 return HttpResponse(body = AppLog.read(), headers = mapOf(
                     "Content-Type" to "text/plain; charset=utf-8",
@@ -306,6 +307,32 @@ internal class AdminPage(private val context: Context) {
         """.trimIndent()
     }
 
+    private fun decoderPage(): HttpResponse {
+        val formats = mapOf("video/avc" to "H.264", "video/hevc" to "HEVC",
+            "video/x-vnd.on2.vp8" to "VP8", "video/x-vnd.on2.vp9" to "VP9", "video/av01" to "AV1")
+        val sizes = listOf(1280 to 720, 1920 to 1080, 2560 to 1440, 3840 to 2160)
+        val table = buildString {
+            append("<table><thead><tr><th>Codec</th><th>MediaCodec</th>")
+            for ((w, h) in sizes) append("<th>${w}×${h} (fps)</th>")
+            append("</tr></thead><tbody>")
+            val codecs = android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS)
+            for (info in codecs.codecInfos.filterNot { it.isEncoder }) {
+                for (type in info.supportedTypes) {
+                    val format = formats[type] ?: continue
+                    val caps = runCatching { info.getCapabilitiesForType(type).videoCapabilities }.getOrNull() ?: continue
+                    append("<tr><td>${xml(format)}</td><td>${xml(info.name)}</td>")
+                    for ((w, h) in sizes) {
+                        val max = runCatching { caps.getSupportedFrameRatesFor(w, h).upper }.getOrNull()
+                        append("<td>${max?.let { kotlin.math.floor(it).toInt().toString() } ?: "—"}</td>")
+                    }
+                    append("</tr>")
+                }
+            }
+            append("</tbody></table>")
+        }
+        return page(200, context.tr(R.string.video_decoders), table)
+    }
+
     private fun deviceInfo(): String {
         val memory = ActivityManager.MemoryInfo().also(activityManager::getMemoryInfo)
         val fields = listOf(
@@ -384,6 +411,7 @@ internal class AdminPage(private val context: Context) {
             ${receiverNameForm()}
             ${languageForm()}
             ${deviceInfo()}
+            <p><a href="/settings/decoders">${xml(context.tr(R.string.video_decoders))}</a></p>
             ${captureForm()}
             ${wallForm()}
             ${bufferForm()}

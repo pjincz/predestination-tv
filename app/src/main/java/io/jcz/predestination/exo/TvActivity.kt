@@ -1185,7 +1185,7 @@ internal class TvActivity : Activity(), Renderer {
         if (playerActive) updateStatus()
     }
 
-    override fun signal(command: String, id: String, offer: String): String {
+    override fun signal(command: String, id: String, offer: String, audioBitrate: Int): String {
         if (command == "start") {
             require(playerActive && resumed) { "Open the receiver on the device" }
             val media = offer.lineSequence().filter { it.startsWith("m=") }
@@ -1199,7 +1199,7 @@ internal class TvActivity : Activity(), Renderer {
             stopPlayback()
             uri = ""
             osd.hide()
-            val current = ScreenShare(this, id, offer) { if (share === it) closeShare() }
+            val current = ScreenShare(this, id, offer, audioBitrate) { if (share === it) closeShare() }
             share = current
             val root = osd.parent as FrameLayout
             root.addView(current.container, root.indexOfChild(osd), FrameLayout.LayoutParams(-1, -1))

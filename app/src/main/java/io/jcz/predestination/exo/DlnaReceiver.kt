@@ -17,7 +17,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 internal interface Renderer {
-    fun signal(command: String, id: String, offer: String): String = throw IllegalStateException("Open the receiver on the device")
+    fun signal(command: String, id: String, offer: String, audioBitrate: Int = 0): String = throw IllegalStateException("Open the receiver on the device")
     fun liveMode(): Boolean = false
     fun playbackTitle(): String = ""
     fun action(service: String, action: SoapAction): Map<String, String>
@@ -151,11 +151,11 @@ internal class DlnaReceiver(
                 val msg = org.json.JSONObject(request.body.toString(Charsets.UTF_8))
                 val id = msg.getString("id")
                 require(java.util.UUID.fromString(id).toString() == id)
-                val result = renderer.signal(msg.getString("command"), id, msg.optString("offer"))
+                val result = renderer.signal(msg.getString("command"), id, msg.optString("offer"), msg.optInt("audioBitrate"))
                 HttpResponse(body = result, headers = mapOf("Cache-Control" to "no-store", "Content-Type" to "text/plain"))
             } catch (e: Exception) { HttpResponse(409, e.message.orEmpty()) }
         }
-        if (request.path in setOf("/", "/capture", "/capture/session", "/settings", "/logs",
+        if (request.path in setOf("/", "/capture", "/capture/session", "/settings", "/logs", "/settings/decoders",
                 "/admin", "/admin/logs", "/web/player.js", "/web/player.css", "/web/capture.js"))
             return admin.handle(request, origin(request), if (request.secure) secureWeb.value.listeningPort() else web.listeningPort())
         if (request.method == "GET" && request.path == "/description.xml")

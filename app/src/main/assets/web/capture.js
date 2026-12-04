@@ -8,10 +8,12 @@ let current;
 const dialog = el('capture-dialog');
 const msg = (en, cn) => zh ? cn : en;
 const audio = el('send-audio');
+const quality = el('sound-quality');
 const suppress = el('suppress');
 const status = el('setup-status');
 audio.onchange = () => {
   suppress.disabled = !audio.checked;
+  quality.disabled = !!current || !audio.checked;
   if (current?.audioTrack) current.audioTrack.enabled = audio.checked;
 };
 const scale = el('screen-scale');
@@ -19,20 +21,43 @@ const panel = document.documentElement.dataset;
 const panelWidth = Number(panel.width);
 const panelHeight = Number(panel.height);
 const fps = Math.min(30, Number(panel.hz));
+const mode = el('encoding-mode');
+const codec = el('video-codec');
+const rate = el('fps-limit');
+const codecs = window.RTCRtpSender?.getCapabilities?.('video')?.codecs || [];
+const primary = codecs.filter(c => !/^video\/(rtx|red|ulpfec|flexfec.*)$/i.test(c.mimeType));
+codec.add(new Option(msg('Browser default', '浏览器默认'), ''));
+for (const mime of new Set(primary.map(c => c.mimeType)))
+  codec.add(new Option(mime.slice(6), mime));
+codec.disabled = !window.RTCRtpTransceiver?.prototype.setCodecPreferences;
+for (const value of [...new Set([15, 24, 25, 30, 50, 60, fps])].sort((a,b) => a-b))
+  rate.add(new Option(value + ' fps', String(value)));
+rate.value = String(fps);
+const frameLimit = () => mode.value === 'manual' ? Number(rate.value) : fps;
 const portrait = panelHeight > panelWidth;
 const presets = [[3840,2160],[2560,1440],[1920,1080],[1280,720],[854,480]];
-const boxes = [[panelWidth,panelHeight]];
-for (const [long, short] of presets) {
-  const pair = portrait ? [short,long] : [long,short];
-  if (pair[0] <= panelWidth && pair[1] <= panelHeight &&
-      (pair[0] !== panelWidth || pair[1] !== panelHeight)) boxes.push(pair);
-}
-const defaultBox = boxes.find(pair => Math.min(...pair) <= Number(panel.limit)) || boxes[boxes.length - 1];
-scale.add(new Option(msg('Device default', '设备默认') + ' (' + defaultBox.join('×') + ', ' + fps + ' fps)', ''));
+const boxes = [[panelWidth,panelHeight], ...presets
+    .map(([w,h]) => portrait ? [h,w] : [w,h])
+    .filter(([w,h]) => w !== panelWidth || h !== panelHeight)]
+    .sort((a,b) => b[0]*b[1] - a[0]*a[1]);
+const displayBoxes = boxes.filter(([w,h]) => w <= panelWidth && h <= panelHeight);
+const defaultBox = displayBoxes.find(pair => Math.min(...pair) <= Number(panel.limit)) ||
+    displayBoxes[displayBoxes.length - 1];
+scale.add(new Option(msg('Device default', '设备默认') + ' (' + defaultBox.join('×') + ')', ''));
 for (const box of boxes) scale.add(new Option(box.join('×'), box.join('x')));
-scale.parentElement.hidden = false;
+
+function updateMode() {
+  el('codec-row').hidden = el('fps-row').hidden = mode.value !== 'manual';
+}
+mode.onchange = updateMode;
+updateMode();
+
+function sendingBox() {
+  return scale.value ? scale.value.split('x').map(Number) : defaultBox;
+}
+
 function scaleFactor(track) {
-  const [w,h] = scale.value ? scale.value.split('x').map(Number) : defaultBox;
+  const [w,h] = sendingBox();
   const {width,height} = track.getSettings();
   return Math.max(1, (width || w) / w, (height || h) / h);
 }
@@ -61,6 +86,8 @@ el('preview').onresize = resizeSender;
 function refresh() {
   localCapture = current?.started ? () => stop() : null;
   controls();
+  mode.disabled = rate.disabled = !!current;
+  codec.disabled = !!current || !window.RTCRtpTransceiver?.prototype.setCodecPreferences;
   scale.disabled = !!current?.started && (!current.pc?.remoteDescription || current.resizing);
   audio.disabled = !current?.audioTrack;
   el('preview').hidden = !current?.started;
@@ -72,7 +99,7 @@ function refresh() {
 async function signal(session, command, offer) {
   const response = await fetch('/capture/signal', {
     method: 'POST', headers: {'Content-Type':'application/json'},
-    body: JSON.stringify({id:session.id, command, offer}), keepalive:command === 'stop'
+    body: JSON.stringify({id:session.id, command, offer, audioBitrate: command === 'start' ? session.audioBitrate : undefined}), keepalive:command === 'stop'
   });
   const body = await response.text();
   if (!response.ok) throw new Error(body || ('HTTP ' + response.status));
@@ -121,7 +148,8 @@ function prepare(screen) {
     status.textContent = msg('Capture unavailable. Open in a browser that supports this source.', '浏览器不支持此采集方式，请换用支持的浏览器。');
     return;
   }
-  el('suppress-label').hidden = !screen;
+  el('suppress-label').hidden = el('sound-row').hidden = !screen;
+  quality.disabled = false;
   audio.checked = true;
   audio.disabled = suppress.disabled = false;
   el('audio-label').textContent = screen ? label('sendAudio') : msg('Use microphone', '使用麦克风');
@@ -135,19 +163,35 @@ function prepare(screen) {
 async function acquire(screen) {
   if (current) return;
   el('options').hidden = el('cast').hidden = true;
-  const session = {id: crypto.randomUUID(), screen};
+  const audioBitrate = screen && audio.checked ? Number(quality.value) : 0;
+  const session = {id: crypto.randomUUID(), screen, audioBitrate};
   current = session;
   refresh();
   status.textContent = msg('Waiting for permission…', '等待浏览器授权…');
   try {
+    const manual = mode.value === 'manual';
+    const [width, height] = sendingBox();
+    const preferSize = manual || Boolean(scale.value);
+    const ratio = panelWidth / panelHeight;
+    const captureWidth = Math.round(Math.min(width, height * ratio));
+    const captureHeight = Math.round(captureWidth / ratio);
     const stream = await (screen ? devices.getDisplayMedia({
       video: {
-        width: {ideal: panelWidth},
-        height: {ideal: panelHeight},
-        aspectRatio: {ideal: panelWidth / panelHeight}
+        width: {ideal: preferSize ? captureWidth : panelWidth},
+        height: {ideal: preferSize ? captureHeight : panelHeight},
+        aspectRatio: {ideal: panelWidth / panelHeight},
+        ...(manual ? {frameRate: {ideal: frameLimit()}} : {})
       },
-      audio: audio.checked ? {suppressLocalAudioPlayback: suppress.checked} : false
-    }) : devices.getUserMedia({video:true, audio:audio.checked}));
+      audio: audio.checked ? {suppressLocalAudioPlayback: suppress.checked,
+          echoCancellation: false, noiseSuppression: false, autoGainControl: false,
+          channelCount: {ideal: audioBitrate === 32000 ? 1 : 2}} : false
+    }) : devices.getUserMedia({
+      video: preferSize ? {
+        width: {ideal: width}, height: {ideal: height},
+        ...(manual ? {frameRate: {ideal: frameLimit()}} : {})
+      } : true,
+      audio: audio.checked
+    }));
     if (current !== session || !dialog.open) { stream.getTracks().forEach(t => t.stop()); return; }
     session.stream = stream;
     session.audioTrack = stream.getAudioTracks()[0];
@@ -179,11 +223,20 @@ async function start() {
     const pc = new RTCPeerConnection({iceServers:[]});
     session.pc = pc;
     const options = {direction:'sendonly', streams:[stream]};
-    options.sendEncodings = [{scaleResolutionDownBy: scaleFactor(track), maxFramerate: fps}];
+    options.sendEncodings = [{scaleResolutionDownBy: scaleFactor(track), maxFramerate: frameLimit()}];
     const transceiver = pc.addTransceiver(track, options);
+    const requestedCodec = mode.value === 'manual' ? codec.value : '';
+    if (requestedCodec) {
+      transceiver.setCodecPreferences(primary.filter(c => c.mimeType === requestedCodec));
+    }
     session.sender = transceiver.sender;
     if (session.audioTrack) {
-      pc.addTransceiver(session.audioTrack, {direction:'sendonly', streams:[stream]});
+      const audioOptions = {direction:'sendonly', streams:[stream]};
+      if (session.audioBitrate) {
+        audioOptions.sendEncodings = [{maxBitrate: session.audioBitrate}];
+        session.audioTrack.contentHint = session.audioBitrate === 32000 ? 'speech' : 'music';
+      }
+      pc.addTransceiver(session.audioTrack, audioOptions);
     }
     pc.onconnectionstatechange = () => {
       if (current !== session) return;
@@ -213,6 +266,8 @@ async function start() {
         if (!pc.remoteDescription && answer) {
           await pc.setRemoteDescription({type:'answer', sdp:answer});
           if (current !== session) return;
+          if (requestedCodec && !['sendonly', 'sendrecv'].includes(transceiver.currentDirection))
+            throw new Error(msg('Receiver did not accept ', '接收端未接受 ') + requestedCodec);
           refresh();
           await resizeSender();
         }
@@ -223,9 +278,12 @@ async function start() {
           const stats = await session.sender.getStats().catch(() => new Map());
           if (current !== session) return;
           stats.forEach(report => {
-            if (report.type === 'outbound-rtp' && report.frameWidth && report.frameHeight)
-              el('capture-status').textContent = track.label + ' · ' + msg('Sending ', '实际发送 ') +
-                  report.frameWidth + '×' + report.frameHeight;
+            if (report.type !== 'outbound-rtp' || !report.frameWidth || !report.frameHeight) return;
+            const actualCodec = stats.get(report.codecId)?.mimeType;
+            const details = [actualCodec, report.frameWidth + '×' + report.frameHeight];
+            if (Number.isFinite(report.framesPerSecond)) details.push(report.framesPerSecond + ' fps');
+            el('capture-status').textContent = track.label + ' · ' + msg('Sending ', '实际发送 ') +
+                details.filter(Boolean).join(' · ');
           });
         }
         session.timer = setTimeout(poll, session.connected ? 3000 : 350);
@@ -245,6 +303,7 @@ function openCapture(screen) {
     el('options').hidden = false;
     status.textContent = current.stream.getVideoTracks()[0].label;
     el('cast').hidden = el('suppress-label').hidden = true;
+    quality.disabled = true;
     dialog.showModal();
   } else {
     prepare(screen);

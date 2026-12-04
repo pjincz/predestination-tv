@@ -211,8 +211,8 @@ internal class CastService : Service(), Renderer {
         router.action(service, action)
     }
 
-    override fun signal(command: String, id: String, offer: String) = onMain {
-        (visiblePlayer ?: throw IllegalStateException("Open the receiver on the device")).signal(command, id, offer)
+    override fun signal(command: String, id: String, offer: String, audioBitrate: Int) = onMain {
+        (visiblePlayer ?: throw IllegalStateException("Open the receiver on the device")).signal(command, id, offer, audioBitrate)
     }
 
     override fun liveMode() = onMain { visiblePlayer?.liveMode() == true }

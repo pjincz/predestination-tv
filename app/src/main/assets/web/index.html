@@ -22,8 +22,15 @@
 <dialog id="capture-dialog" aria-labelledby="capture-heading"><h2 id="capture-heading"></h2>
 <p id="setup-status" role="status"></p><p id="capture-link" hidden><span data-label="httpsHint"></span> <a target="_blank" rel="noopener"></a> <span data-label="continueHttps"></span><br><span data-label="firstHttps"></span></p>
 <div id="options" hidden>
+<label><span data-label="encodingMode"></span> <select id="encoding-mode"><option value="auto" data-label="automatic"></option><option value="manual" data-label="manual"></option></select></label>
+<label id="codec-row" hidden><span data-label="videoCodec"></span> <select id="video-codec"></select></label>
+<label id="fps-row" hidden><span data-label="fpsLimit"></span> <select id="fps-limit"></select></label>
 <label><span data-label="screenScale"></span> <select id="screen-scale"></select></label>
 <label><input id="send-audio" type="checkbox"> <span id="audio-label" data-label="sendAudio"></span></label>
+<label id="sound-row" hidden><span data-label="soundQuality"></span> <select id="sound-quality">
+<option value="32000" data-label="mono32"></option><option value="128000" data-label="stereo128"></option>
+<option value="256000" selected data-label="stereo256"></option>
+<option value="384000" data-label="stereo384"></option><option value="512000" data-label="stereo512"></option></select></label>
 <label id="suppress-label"><input id="suppress" type="checkbox" checked> <span data-label="suppress"></span></label></div>
 <div class="actions"><button data-close data-label="close"></button><button id="cast" hidden data-label="cast"></button></div></dialog>
 <p id="error" role="alert"></p></main></html>

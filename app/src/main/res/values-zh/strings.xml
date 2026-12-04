@@ -163,4 +163,5 @@
     <string name="approval_busy_retry">正在等待其他请求完成或过期，本页会自动重试。</string>
     <string name="receiver_name">投屏设备名称</string>
     <string name="show_receiver_prefix">显示「Predestination TV Exo」前缀</string>
+    <string name="video_decoders">Android 视频解码器声明能力</string>
 </resources>
