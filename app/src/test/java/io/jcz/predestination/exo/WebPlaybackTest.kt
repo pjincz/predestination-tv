@@ -4,7 +4,8 @@ import android.net.Uri
 import androidx.media3.datasource.DataSpec
 import java.net.InetAddress
 import java.net.URI
-import java.nio.ByteBuffer
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import org.java_websocket.client.WebSocketClient
@@ -42,6 +43,7 @@ class WebPlaybackTest {
             override fun event(service: String) = emptyMap<String, String>()
         }
         val server = WebPlayback(peer, origin, admin, renderer)
+        val http = HttpServer(peer, mediaUpload = server::receiveFile) { HttpResponse(404) }
         server.start()
         try {
             val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
@@ -58,11 +60,16 @@ class WebPlaybackTest {
                     if (json.getString("type") == "state") states.add("state")
                     if (json.getString("type") != "read") return
                     requested.add(json.getLong("offset"))
-                    send(ByteBuffer.allocate(4 + json.getInt("length")).apply {
-                        putInt(json.getInt("id"))
-                        while (hasRemaining()) put(42.toByte())
-                        flip()
-                    })
+                    val id = json.getString("id")
+                    val connection = URL("http://127.0.0.1:${http.port}/playback/input/$id").openConnection() as HttpURLConnection
+                    try {
+                        connection.requestMethod = "PUT"
+                        connection.doOutput = true
+                        val size = json.getInt("length")
+                        connection.setFixedLengthStreamingMode(size)
+                        connection.outputStream.use { it.write(ByteArray(size) { 42 }) }
+                        assertEquals(200, connection.responseCode)
+                    } finally { connection.disconnect() }
                 }
             }
             val denied = browser(mapOf("Origin" to origin))
@@ -89,6 +96,6 @@ class WebPlaybackTest {
                 assertEquals("00:01:05", actions.poll(3, TimeUnit.SECONDS)!!.args["Target"])
             } finally { ws.closeBlocking() }
             assertEquals("Stop", actions.poll(3, TimeUnit.SECONDS)!!.name)
-        } finally { server.shutdown() }
+        } finally { server.shutdown(); http.close() }
     }
 }
